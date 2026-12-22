@@ -166,6 +166,33 @@
       }
     }
 
+    spawnMidAirBlast(x, y, label = 'FLARE EVADE!') {
+      for (let i = 0; i < 14; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const spd = 25 + Math.random() * 60;
+        this.particles.push({
+          x,
+          y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          life: 0.4 + Math.random() * 0.3,
+          maxLife: 0.7,
+          size: 5 + Math.random() * 6,
+          kind: i % 2 === 0 ? 'spark' : 'fire',
+          world: true,
+        });
+      }
+      this.floaters.push({
+        x,
+        y: y + 25,
+        text: label,
+        subtext: null,
+        color: '#38bdf8',
+        life: 0,
+        duration: 1.35,
+      });
+    }
+
     spawnExplosion(info) {
       const { x, radius, damage, destroyedCount, isSubmunition, warheadTier } = info;
       const visualR = Math.max(18, radius);
@@ -286,19 +313,38 @@
         });
       }
 
-      // Floating damage number
+      // Floating damage number (with Direct-Hit CRIT, Chain Combo, or Airburst callouts!)
       if (!isSubmunition || damage > 0) {
+        let label = `${SSM.formatNumber(damage)} DMG`;
+        let subtext =
+          destroyedCount > 0
+            ? `${destroyedCount} TARGET${destroyedCount > 1 ? 'S' : ''} DESTROYED!`
+            : null;
+        let color = destroyedCount > 0 ? '#fde047' : '#fb923c';
+
+        if (info.isChain) {
+          label = `CHAIN x${info.chainMult.toFixed(1)}!`;
+          subtext = `+${SSM.formatNumber(damage)} DMG`;
+          color = '#fde047';
+        } else if (info.isCrit) {
+          label = `CRIT! ${SSM.formatNumber(damage)}`;
+          subtext = subtext || 'BULLSEYE DIRECT HIT (1.75x)';
+          color = '#fef08a';
+        } else if (info.isAirburst) {
+          label = `AIRBURST ${SSM.formatNumber(damage)}`;
+          subtext = 'INTERCEPTED BY SAM!';
+          color = '#f87171';
+        }
+
         this.floaters.push({
           x,
           y: Math.max(25, visualR * 0.55),
-          text: `${SSM.formatNumber(damage)} DMG`,
-          subtext:
-            destroyedCount > 0
-              ? `${destroyedCount} TARGET${destroyedCount > 1 ? 'S' : ''} DESTROYED!`
-              : null,
-          color: destroyedCount > 0 ? '#fde047' : '#fb923c',
+          text: label,
+          subtext,
+          color,
           life: 0,
-          duration: 1.6,
+          duration: info.isChain || info.isCrit ? 1.85 : 1.6,
+          big: !!(info.isChain || info.isCrit || info.ammoId === 'nuke'),
         });
       }
     }
@@ -1146,6 +1192,51 @@
         ctx.fillStyle = '#fde047';
         ctx.fillRect(-12, -2, 4, 4);
         ctx.restore();
+      }
+
+      // Draw enemy SAM interceptor missiles & glowing flare decoys!
+      if (sim.samMissiles && sim.samMissiles.length > 0) {
+        for (const sam of sim.samMissiles) {
+          if (!sam.alive) continue;
+          if (sam.trail.length > 1) {
+            ctx.save();
+            ctx.strokeStyle = sam.spoofed ? 'rgba(148, 163, 184, 0.5)' : 'rgba(239, 68, 68, 0.85)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let i = 0; i < sam.trail.length; i++) {
+              const tp = this.worldToScreen(sam.trail[i].x, sam.trail[i].y);
+              if (i === 0) ctx.moveTo(tp.x, tp.y);
+              else ctx.lineTo(tp.x, tp.y);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
+          const sp = this.worldToScreen(sam.x, sam.y);
+          ctx.save();
+          ctx.translate(Math.round(sp.x), Math.round(sp.y));
+          ctx.rotate(-sam.angle);
+          ctx.fillStyle = '#090d16';
+          ctx.fillRect(-10, -4, 20, 8);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(-8, -2, 12, 4);
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(4, -2, 5, 4);
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(-13, -2, 4, 4);
+          ctx.restore();
+        }
+      }
+
+      if (sim.flares && sim.flares.length > 0) {
+        for (const fl of sim.flares) {
+          const fp = this.worldToScreen(fl.x, fl.y);
+          ctx.save();
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(Math.round(fp.x - 4), Math.round(fp.y - 4), 8, 8);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(Math.round(fp.x - 2), Math.round(fp.y - 2), 4, 4);
+          ctx.restore();
+        }
       }
 
       // Draw active missiles using ammo-specific pixel sprites, scaled proportionally with camera zoom

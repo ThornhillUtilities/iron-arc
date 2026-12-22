@@ -10,7 +10,7 @@
       href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="styles.css?v=7" />
+    <link rel="stylesheet" href="styles.css?v=9" />
   </head>
   <body>
     <div class="app-shell">
@@ -51,8 +51,9 @@
             <img src="assets/pixel/icon_trophy.jpg" class="px-btn-ico px-clip-trophy" alt="" />
             <span>GOALS</span>
           </button>
+          <button class="btn-icon" id="btn-music" title="Toggle 16-Bit Chiptune Music">BGM OFF</button>
           <button class="btn-icon" id="btn-mute" title="Toggle Sound Effects">SFX ON</button>
-          <button class="btn-icon" id="btn-settings" title="Save & Options">OPT</button>
+          <button class="btn-icon" id="btn-settings" title="Stats, Hall of Fame &amp; Options">STATS</button>
         </div>
       </header>
 
@@ -203,8 +204,11 @@
             </button>
           </div>
 
-          <!-- Active Category Specs Summary -->
-          <div class="specs-strip" id="specs-strip"></div>
+          <!-- Active Category Specs Summary + R&D Auto-Buyer Toggle -->
+          <div class="specs-bar">
+            <div class="specs-strip" id="specs-strip"></div>
+            <button class="btn-autobuy hidden" id="btn-autobuy" title="Automatically purchase cheapest upgrades after each strike">AUTO-BUY: OFF</button>
+          </div>
 
           <!-- Active Tactical Contract Mission Strip -->
           <div class="contract-card" id="contract-card">
@@ -270,34 +274,38 @@
       </div>
     </div>
 
-    <!-- Settings / Save Modal -->
+    <!-- Settings / Hall of Fame Modal -->
     <div class="modal-backdrop hidden" id="modal-settings">
-      <div class="modal-card modal-sm">
+      <div class="modal-card modal-lg">
         <div class="modal-header">
-          <h2>COMMAND OPTIONS</h2>
+          <h2>COMMAND STATS &amp; HALL OF FAME</h2>
           <button class="btn-close" data-close="modal-settings">X</button>
         </div>
         <div class="modal-body settings-body">
           <div class="settings-stats" id="settings-stats"></div>
+          <div class="hof-section">
+            <div class="hof-title">TOP 5 LANDMARK STRIKES</div>
+            <div class="hof-list" id="hof-list"></div>
+          </div>
           <div class="settings-actions">
             <button class="btn-secondary" id="btn-save-now">SAVE NOW</button>
             <button class="btn-danger" id="btn-reset-save">HARD RESET</button>
           </div>
           <p class="settings-note">
-            AUTO-SAVES LOCALLY AFTER EVERY STRIKE &amp; UPGRADE. KEYS: [SPACE] FIRE · [1/2/3] TABS.
+            AUTO-SAVES LOCALLY AFTER EVERY STRIKE &amp; UPGRADE. KEYS: [SPACE] FIRE · [N] ARM NUKE · [1/2/3] TABS.
           </p>
         </div>
       </div>
     </div>
 
     <!-- Scripts loaded in dependency order (cache-busted for local HTTP dev servers) -->
-    <script src="js/config.js?v=7"></script>
-    <script src="js/state.js?v=7"></script>
-    <script src="js/targets.js?v=7"></script>
-    <script src="js/physics.js?v=7"></script>
-    <script src="js/audio.js?v=7"></script>
-    <script src="js/renderer.js?v=7"></script>
-    <script src="js/ui.js?v=7"></script>
-    <script src="js/main.js?v=7"></script>
+    <script src="js/config.js?v=9"></script>
+    <script src="js/state.js?v=9"></script>
+    <script src="js/targets.js?v=9"></script>
+    <script src="js/physics.js?v=9"></script>
+    <script src="js/audio.js?v=9"></script>
+    <script src="js/renderer.js?v=9"></script>
+    <script src="js/ui.js?v=9"></script>
+    <script src="js/main.js?v=9"></script>
   </body>
 </html>

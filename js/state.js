@@ -136,12 +136,17 @@
       totalTargetsDestroyed: 0,
       bossesDestroyed: 0,
       contractsCompleted: 0,
+      bestChainCombo: 0,
+      totalCrits: 0,
+      samsEvaded: 0,
       launchAngle: SSM.CONSTANTS.DEFAULT_ANGLE,
       throttle: 100, // 10..100% propulsion throttle for fine-grained range control
       lockedBossId: null, // Optional fire-control lock onto a specific Boss Fortress
       autoLaunch: false,
+      autoBuy: false,
       simSpeed: 1,
       muted: false,
+      musicEnabled: false,
       selectedAmmo: 'he',
       nukeArmed: false,
       nukeCooldownRemaining: 0,
@@ -154,6 +159,8 @@
       techLevels: createInitialTechLevels(),
       bossProgress: createInitialBossProgress(),
       claimedMilestones: {},
+      hallOfFame: [], // Top 5 landmark strikes { distance, damage, pay, ammo, chain }
+      lastSavedAt: Date.now(),
       activeContract: null,
       lastLaunch: null,
     };
@@ -184,6 +191,7 @@
     const overdriveLvl = T.tacticalOverdrive || 0;
     const brokerLvl = T.contractBroker || 0;
     const hasBallisticComp = (T.ballisticComp || 0) >= 1;
+    const hasAutoBuyer = (T.autoBuyer || 0) >= 1;
 
     // Active Weather & Ammo definitions (Tactical Nuke overrides standard ammo while armed!)
     const weatherState = state.weather || { id: 'clear', wind: 0, launchesLeft: 3 };
@@ -211,6 +219,9 @@
     const stages = 1 + L.stages;
     const guidanceRange = L.guidance > 0 ? L.guidance * 18 : 0;
     const guidanceStrength = L.guidance > 0 ? 0.55 + L.guidance * 0.14 : 0;
+    const flareLevel = L.flares || 0;
+    const flareCharges = flareLevel > 0 ? 1 + Math.floor(flareLevel / 2) : 0;
+    const flareEvadeChance = flareLevel > 0 ? Math.min(0.95, 0.35 + flareLevel * 0.06) : 0;
 
     // Launcher stats
     const baseLaunchSpeed = 24 + L.launchRail * 8;
@@ -229,7 +240,7 @@
     const empStormMult = ammoDef.id === 'emp' ? weatherDef.empBonus : 1.0;
     const baseYield =
       45 * Math.pow(1.36, L.warheadYield) * prestigeYieldMult * ammoDef.damageMult * empStormMult;
-    const fusionMult = Math.pow(2.15, L.tacticalCore);
+    const fusionMult = Math.pow(1.85, L.tacticalCore);
     const warheadDamage = baseYield * fusionMult;
     const blastRadius =
       (35 + L.blastRadius * 22 + Math.pow(L.blastRadius, 1.55) * 4) * ammoDef.radiusMult;
@@ -257,6 +268,9 @@
       stages,
       guidanceRange,
       guidanceStrength,
+      flareLevel,
+      flareCharges,
+      flareEvadeChance,
       launchSpeed,
       reloadTime,
       autoLaunchUnlocked,
@@ -274,6 +288,7 @@
       orbitalPayBonus: orbitalLvl * 0.25,
       contractBrokerMult: 1 + brokerLvl * 0.5,
       hasBallisticComp,
+      hasAutoBuyer,
       windSpeed: weatherState.wind || 0,
       highWindBonus: weatherDef.highWindBonus || 0,
       weatherDef,
@@ -305,7 +320,7 @@
       (Math.pow(safeDist, 1.07) * 0.045 + safeDist * 0.015) * stats.contractMult * orbitalPayMult;
 
     const damagePay =
-      Math.pow(safeDmg, 0.88) * 0.15 * (0.65 + 0.35 * rangeMultiplier) * stats.contractMult;
+      Math.pow(safeDmg, 0.78) * 0.22 * (0.65 + 0.35 * rangeMultiplier) * stats.contractMult;
 
     const targetPay = targetBonusValue * stats.contractMult * (stats.salvageMult || 1);
 
@@ -380,9 +395,15 @@
       lifetimeBestDistance: Math.max(state.lifetimeBestDistance, state.bestDistance),
       bossesDestroyed: state.bossesDestroyed || 0,
       contractsCompleted: state.contractsCompleted || 0,
+      bestChainCombo: state.bestChainCombo || 0,
+      totalCrits: state.totalCrits || 0,
+      samsEvaded: state.samsEvaded || 0,
+      hallOfFame: Array.isArray(state.hallOfFame) ? state.hallOfFame.slice() : [],
       claimedMilestones: Object.assign({}, state.claimedMilestones),
       techLevels,
       muted: state.muted,
+      musicEnabled: !!state.musicEnabled,
+      autoBuy: !!state.autoBuy,
       simSpeed: state.simSpeed,
       launchAngle: state.launchAngle,
       throttle: 100,
@@ -441,9 +462,85 @@
     return false;
   }
 
+  /**
+   * Auto-Buyer: greedily buys cheapest affordable upgrades (respecting all 3 categories).
+   * Returns count of upgrades purchased.
+   */
+  function runAutoBuyer(state) {
+    if (!state.autoBuy) return 0;
+    const stats = computeStats(state);
+    if (!stats.hasAutoBuyer) return 0;
+    let bought = 0;
+    let guard = 0;
+    while (guard < 25) {
+      guard++;
+      let bestDef = null;
+      let bestCost = Infinity;
+      for (const u of SSM.UPGRADES) {
+        const lvl = state.levels[u.id] || 0;
+        if (lvl >= u.maxLevel) continue;
+        const c = SSM.getUpgradeCost(u, lvl);
+        if (c <= state.money && c < bestCost) {
+          bestCost = c;
+          bestDef = u;
+        }
+      }
+      if (!bestDef) break;
+      if (buyUpgrade(state, bestDef.id)) bought++;
+      else break;
+    }
+    return bought;
+  }
+
+  /**
+   * Record top 5 landmark strikes in the Strike Hall of Fame.
+   */
+  function recordHallOfFame(state, strike) {
+    state.hallOfFame = Array.isArray(state.hallOfFame) ? state.hallOfFame : [];
+    state.hallOfFame.push({
+      distance: Math.round(strike.distance),
+      damage: Math.round(strike.damage),
+      pay: Math.round(strike.totalPay),
+      ammo: strike.ammoId || 'he',
+      chain: strike.maxChain || 0,
+      at: Date.now(),
+    });
+    // Sort by composite score (distance & damage prominence), keeping top 5 unique-ish bests
+    state.hallOfFame.sort((a, b) => b.pay - a.pay || b.distance - a.distance);
+    if (state.hallOfFame.length > 5) {
+      state.hallOfFame.length = 5;
+    }
+  }
+
+  /**
+   * Calculate offline/idle earnings if player returns after >= 45s away (capped at 8 hours).
+   */
+  function calculateOfflineEarnings(state, nowMs = Date.now()) {
+    if (!state.lastSavedAt || state.launches < 3 || state.bestDistance < 150) return null;
+    const elapsedSec = Math.floor((nowMs - state.lastSavedAt) / 1000);
+    if (elapsedSec < 45) return null;
+    const cappedSec = Math.min(8 * 3600, elapsedSec);
+
+    const stats = computeStats(state);
+    // Estimate average launch cycle (~10s) and conservative 35% idle efficiency (60% if Auto-Fire unlocked)
+    const efficiency = stats.autoLaunchUnlocked ? 0.55 : 0.25;
+    const cycles = cappedSec / Math.max(8, 7 + stats.reloadTime);
+    const estDist = state.bestDistance * 0.72;
+    const estDmg = Math.max(80, (state.bestDamage || 100) * 0.5);
+    const singlePayout = calculateLaunchPayout(estDist, estDmg, 0, stats).totalPay;
+    const earned = Math.max(10, Math.round(singlePayout * cycles * efficiency));
+
+    return {
+      elapsedSec: cappedSec,
+      earned,
+      simulatedLaunches: Math.max(1, Math.floor(cycles * efficiency)),
+    };
+  }
+
   function saveState(state) {
     if (typeof localStorage === 'undefined') return;
     try {
+      state.lastSavedAt = Date.now();
       localStorage.setItem(SSM.CONSTANTS.SAVE_KEY, JSON.stringify(state));
     } catch (_) {}
   }
@@ -483,6 +580,7 @@
       }
       base.nukeCooldownRemaining = Math.max(0, base.nukeCooldownRemaining);
       if (base.nukeCooldownRemaining > 0) base.nukeArmed = false;
+      if (!Array.isArray(base.hallOfFame)) base.hallOfFame = [];
       return base;
     } catch (_) {
       return base;
@@ -536,6 +634,9 @@
   SSM.buyUpgrade = buyUpgrade;
   SSM.buyMaxUpgrade = buyMaxUpgrade;
   SSM.buyTechNode = buyTechNode;
+  SSM.runAutoBuyer = runAutoBuyer;
+  SSM.recordHallOfFame = recordHallOfFame;
+  SSM.calculateOfflineEarnings = calculateOfflineEarnings;
   SSM.performPrestige = performPrestige;
   SSM.saveState = saveState;
   SSM.loadState = loadState;

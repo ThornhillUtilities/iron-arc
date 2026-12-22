@@ -13,6 +13,7 @@
     rangeTargets.syncBossesFromState(state);
     const audio = new SSM.SoundEngine();
     audio.setMuted(state.muted);
+    audio.setMusicEnabled(!!state.musicEnabled);
     const renderer = new SSM.GameRenderer(canvas);
 
     let previewData = { points: [], estimatedDistance: 0 };
@@ -104,12 +105,30 @@
       },
       onImpact(info) {
         audio.playExplosion(info.warheadTier, info.isSubmunition, info.ammoId || 'he');
+        if (info.isChain) {
+          audio.playChainBlast(info.chainStep || 1);
+        } else if (info.isCrit) {
+          audio.playCritHit();
+        }
         if (info.hitTargets && info.hitTargets.some((h) => h.shieldBroken)) {
           audio.playShieldBreak();
         } else if (info.destroyedCount > 0 && !info.isSubmunition) {
           audio.playTargetDestroy();
         }
         renderer.spawnExplosion(info);
+      },
+      onSamLaunched() {
+        audio.playSamLaunch();
+      },
+      onFlareEvade(missile) {
+        audio.playFlarePop();
+        renderer.spawnMidAirBlast(missile.x - 12, missile.y - 8, 'FLARE DECOY!');
+      },
+      onSamDecoyBlast(x, y) {
+        renderer.spawnMidAirBlast(x, y, 'SAM SPOOFED!');
+      },
+      onSamIntercept(missile) {
+        renderer.spawnMidAirBlast(missile.x, missile.y, 'SAM INTERCEPT!');
       },
       onBossDefeated(boss) {
         audio.playBossDestroyed();
@@ -182,10 +201,30 @@
           fireMissile();
         }
       },
+      onToggleAutoBuy: () => {
+        if (!stats.hasAutoBuyer) return;
+        state.autoBuy = !state.autoBuy;
+        if (state.autoBuy) {
+          const bought = SSM.runAutoBuyer(state);
+          if (bought > 0) {
+            stats = SSM.computeStats(state);
+            refreshPreview();
+            audio.playUpgrade();
+          }
+        }
+        SSM.saveState(state);
+        ui.updateAll(state, stats, sim, previewData.estimatedDistance, getTargetingInfo());
+      },
       onCycleSpeed: () => {
         const speeds = [1, 2, 4];
         const idx = speeds.indexOf(state.simSpeed);
         state.simSpeed = speeds[(idx + 1) % speeds.length];
+        SSM.saveState(state);
+        ui.updateAll(state, stats, sim, previewData.estimatedDistance, getTargetingInfo());
+      },
+      onToggleMusic: () => {
+        state.musicEnabled = !state.musicEnabled;
+        audio.setMusicEnabled(state.musicEnabled);
         SSM.saveState(state);
         ui.updateAll(state, stats, sim, previewData.estimatedDistance, getTargetingInfo());
       },
@@ -333,9 +372,23 @@
       if (dmg > state.bestDamage) state.bestDamage = dmg;
 
       state.totalTargetsDestroyed += runStats.targetsDestroyed;
+      state.totalCrits = (state.totalCrits || 0) + (runStats.crits || 0);
+      state.samsEvaded = (state.samsEvaded || 0) + (runStats.samsEvaded || 0);
+      if ((runStats.maxChain || 0) > (state.bestChainCombo || 0)) {
+        state.bestChainCombo = runStats.maxChain;
+      }
+
       state.money += payout.totalPay;
       state.totalMoneyEarned += payout.totalPay;
       state.lifetimeMoneyEarned += payout.totalPay;
+
+      SSM.recordHallOfFame(state, {
+        distance: dist,
+        damage: dmg,
+        totalPay: payout.totalPay,
+        ammoId: runStats.ammoId,
+        maxChain: runStats.maxChain || 0,
+      });
 
       state.lastLaunch = {
         distance: dist,
@@ -381,6 +434,14 @@
         ui.showToast(`WEATHER SHIFT: ${stats.weatherDef.name} (${stats.windSpeed >= 0 ? '+' : ''}${stats.windSpeed} M/S)`);
       }
 
+      // Run R&D Auto-Buyer if unlocked and enabled
+      if (state.autoBuy && stats.hasAutoBuyer) {
+        const autoBought = SSM.runAutoBuyer(state);
+        if (autoBought > 0) {
+          stats = SSM.computeStats(state);
+        }
+      }
+
       refreshPreview();
       SSM.saveState(state);
       ui.updateAll(state, stats, sim, previewData.estimatedDistance, getTargetingInfo());
@@ -411,7 +472,19 @@
 
     window.addEventListener('resize', () => renderer.resize());
 
-    // Initial setup
+    // Initial setup & Offline/Idle Earnings check
+    const offline = SSM.calculateOfflineEarnings(state);
+    if (offline) {
+      state.money += offline.earned;
+      state.totalMoneyEarned += offline.earned;
+      state.lifetimeMoneyEarned += offline.earned;
+      const mins = Math.max(1, Math.round(offline.elapsedSec / 60));
+      ui.showToast(
+        `WELCOME BACK! IDLE RANGE OPS (${mins}M): +${SSM.formatMoney(offline.earned)}!`
+      );
+      SSM.saveState(state);
+    }
+
     refreshPreview();
     ui.updateAll(state, stats, sim, previewData.estimatedDistance, getTargetingInfo());
 
@@ -434,6 +507,9 @@
           ui.showToast('TACTICAL NUKE RE-ARMED & READY!');
         }
       }
+
+      // Intensify 16-bit chiptune BGM during active flight or armed Nuke
+      audio.setMusicIntense(sim.phase === 'flying' || !!stats.isNukeArmed);
 
       sim.step(rawDt, state.simSpeed);
       renderer.update(rawDt, sim, state, stats);

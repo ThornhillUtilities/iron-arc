@@ -81,6 +81,19 @@
       effectSummary: (lvl) =>
         lvl === 0 ? 'Unguided' : `${Math.round(lvl * 18)}m lock-on`,
     },
+    {
+      id: 'flares',
+      category: 'missile',
+      name: 'Chaff & Flares',
+      shortLabel: 'Flares',
+      icon: '✨',
+      description: 'Automatically deploys decoy flares to spoof enemy SAM interceptor missiles.',
+      baseCost: 380,
+      costMult: 2.05,
+      maxLevel: 12,
+      effectSummary: (lvl) =>
+        lvl === 0 ? 'No decoys' : `${Math.min(95, 35 + lvl * 6)}% evade · ${1 + Math.floor(lvl / 2)} flares`,
+    },
 
     // ================= LAUNCHER =================
     {
@@ -201,9 +214,9 @@
       icon: '☢️',
       description: 'Next-gen fissile/fusion payload multiplying total warhead devastation.',
       baseCost: 4500,
-      costMult: 3.4,
+      costMult: 4.2,
       maxLevel: 15,
-      effectSummary: (lvl) => `${Math.pow(2.15, lvl).toFixed(1)}x yield`,
+      effectSummary: (lvl) => `${Math.pow(1.85, lvl).toFixed(1)}x yield`,
     },
     {
       id: 'nukeSilo',
@@ -561,6 +574,15 @@
       costMult: 1.75,
       maxLevel: 5,
       effectSummary: (lvl) => `+${lvl * 50}% mission pay`,
+    },
+    {
+      id: 'autoBuyer',
+      name: 'Command Auto-Buyer',
+      desc: 'Unlocks an AUTO-BUY toggle that automatically purchases affordable upgrades after every strike.',
+      baseCost: 3,
+      costMult: 1,
+      maxLevel: 1,
+      effectSummary: (lvl) => (lvl > 0 ? 'UNLOCKED' : 'Auto-upgrade'),
     },
   ];
 

@@ -13,12 +13,143 @@
       this.pinkBuffer = null;
       this.whiteBuffer = null;
       this.muted = false;
+      this.musicEnabled = false;
+      this.musicIntense = false;
+      this.musicTimer = null;
+      this.musicStep = 0;
       this.upgradeCombo = 0;
       this.lastUpgradeAt = 0;
     }
 
     setMuted(muted) {
       this.muted = !!muted;
+    }
+
+    setMusicEnabled(enabled) {
+      this.musicEnabled = !!enabled;
+      if (this.musicEnabled) {
+        this._startMusicLoop();
+      } else {
+        this._stopMusicLoop();
+      }
+    }
+
+    setMusicIntense(intense) {
+      this.musicIntense = !!intense;
+    }
+
+    _ensureMusicContext() {
+      if (!this.musicEnabled) return null;
+      if (typeof window === 'undefined') return null;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      if (!this.ctx) {
+        this.ctx = new AudioCtx();
+        this._buildNoiseBuffers();
+      }
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    }
+
+    _startMusicLoop() {
+      if (this.musicTimer || typeof setInterval === 'undefined') return;
+      // 136 BPM 16th-note chiptune tactical groove (~110ms per step)
+      const stepMs = 115;
+      this.musicTimer = setInterval(() => this._tickChiptune(), stepMs);
+    }
+
+    _stopMusicLoop() {
+      if (this.musicTimer) {
+        clearInterval(this.musicTimer);
+        this.musicTimer = null;
+      }
+    }
+
+    _tickChiptune() {
+      if (!this.musicEnabled) return;
+      const ctx = this._ensureMusicContext();
+      if (!ctx || ctx.state !== 'running') return;
+      const now = ctx.currentTime;
+      const s = this.musicStep % 64; // 4-bar 16-bit tactical loop (Am - F - C - G)
+      this.musicStep++;
+
+      const midiToHz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+
+      // Driving 16-bit triangle bassline (A2, F2, C3, G2)
+      const bassRoots = [45, 41, 48, 43];
+      const bar = Math.floor(s / 16);
+      const beat = s % 16;
+      const root = bassRoots[bar];
+      const bassPattern = [0, -1, 0, 12, 0, -1, 7, -1, 0, -1, 0, 12, 7, -1, 5, -1];
+      if (bassPattern[beat] >= 0) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(midiToHz(root + bassPattern[beat]), now);
+        gain.gain.setValueAtTime(0.055, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.11);
+      }
+
+      // Catchy Advance Wars-style military square lead melody
+      const melody = [
+        69, -1, 72, -1, 76, -1, 74, 72, 69, -1, -1, 67, 69, -1, -1, -1,
+        65, -1, 69, -1, 72, -1, 74, 72, 69, -1, -1, 65, 69, -1, 72, -1,
+        72, -1, 76, -1, 79, -1, 76, 74, 72, -1, -1, 69, 72, -1, -1, -1,
+        74, -1, 71, -1, 67, -1, 71, 74, 76, -1, 74, -1, 72, -1, 71, -1,
+      ];
+      const note = melody[s];
+      if (note > 0) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const lpf = ctx.createBiquadFilter();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(midiToHz(note), now);
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(this.musicIntense ? 2400 : 1450, now);
+        gain.gain.setValueAtTime(this.musicIntense ? 0.032 : 0.022, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        osc.connect(lpf).connect(gain).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.17);
+      }
+
+      // Crisp 16-bit military snare / hi-hat pulse
+      if (this.whiteBuffer && (beat % 2 === 0 || this.musicIntense)) {
+        const isSnare = beat === 4 || beat === 12;
+        const isHat = !isSnare && beat % 2 === 0;
+        if (isSnare || isHat) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.whiteBuffer;
+          const flt = ctx.createBiquadFilter();
+          flt.type = isSnare ? 'bandpass' : 'highpass';
+          flt.frequency.setValueAtTime(isSnare ? 1900 : 6200, now);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(isSnare ? 0.028 : 0.011, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + (isSnare ? 0.075 : 0.025));
+          src.connect(flt).connect(g).connect(ctx.destination);
+          src.start(now, Math.random(), isSnare ? 0.08 : 0.03);
+        }
+      }
+
+      // Extra urgent octave arpeggio layer during active flight or armed Nuke!
+      if (this.musicIntense && beat % 2 === 1) {
+        const arpOffsets = [12, 16, 19, 24];
+        const arpNote = root + arpOffsets[(beat >> 1) % arpOffsets.length];
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(midiToHz(arpNote), now);
+        g.gain.setValueAtTime(0.014, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.08);
+      }
     }
 
     _ensureContext() {
@@ -558,6 +689,78 @@
       this.playExplosion(4, false, 'he');
       setTimeout(() => this.playExplosion(3, false, 'incendiary'), 180);
       setTimeout(() => this.playMilestone(), 360);
+    }
+
+    playSamLaunch() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      // High-pitched enemy SAM lock-warning whoosh!
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.22);
+      g.gain.setValueAtTime(0.085, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.25);
+    }
+
+    playFlarePop() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      for (let i = 0; i < 2; i++) {
+        const t = now + i * 0.055;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(1100 + i * 240, t);
+        osc.frequency.exponentialRampToValueAtTime(420, t + 0.07);
+        g.gain.setValueAtTime(0.09, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.09);
+      }
+    }
+
+    playCritHit() {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const notes = [880, 1318.5];
+      notes.forEach((f, idx) => {
+        const t = now + idx * 0.045;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(f, t);
+        g.gain.setValueAtTime(0.085, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(t);
+        osc.stop(t + 0.15);
+      });
+    }
+
+    playChainBlast(step = 1) {
+      const ctx = this._ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      const pitch = 520 * Math.pow(1.16, Math.min(6, step));
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(pitch, now);
+      osc.frequency.exponentialRampToValueAtTime(pitch * 1.45, now + 0.16);
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.2);
     }
 
     playNukeArm(armed) {

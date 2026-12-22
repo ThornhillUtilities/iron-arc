@@ -15,6 +15,10 @@
       this.missiles = [];
       this.submunitions = [];
       this.boosters = [];
+      this.samMissiles = []; // Enemy SAM interceptors
+      this.flares = [];      // Player chaff/flare decoys
+      this.pendingChains = []; // Cascading chain-reaction blasts
+      this.firedSamSites = new Set();
       this.fireZones = []; // Incendiary napalm ground pools
       this.pendingSalvo = [];
       this.salvoTimer = 0;
@@ -37,6 +41,10 @@
       this.missiles = [];
       this.submunitions = [];
       this.boosters = [];
+      this.samMissiles = [];
+      this.flares = [];
+      this.pendingChains = [];
+      this.firedSamSites = new Set();
       this.fireZones = [];
       this.pendingSalvo = [];
       this.salvoTimer = 0;
@@ -73,6 +81,11 @@
         bossesDefeated: 0,
         targetBounty: 0,
         impacts: 0,
+        crits: 0,
+        maxChain: 0,
+        samsFired: 0,
+        samsEvaded: 0,
+        samsIntercepted: 0,
         expectedMissiles: effectiveStats.salvoCount,
         ammoId: effectiveStats.ammoDef ? effectiveStats.ammoDef.id : 'he',
         impactPositions: [],
@@ -93,6 +106,7 @@
       this.phase = 'flying';
       this.phaseTimer = 0;
       this.flightElapsedReal = 0;
+      this.currentWarp = 1.45;
       this._spawnDueSalvo(0);
       return true;
     }
@@ -121,6 +135,8 @@
           burning: true,
           clusterDeployed: false,
           alive: true,
+          flaresLeft: s.flareCharges || 0,
+          nukeArmorHits: s.ammoDef && s.ammoDef.id === 'nuke' ? 1 : 0,
           maxAltitude: 3.5,
           maxSpeed: speed,
           trail: [{ x: 0, y: 3.5, burning: true }],
@@ -137,26 +153,19 @@
       }
     }
 
-    getDynamicTimeWarp() {
+    _computeTargetTimeWarp() {
       if (this.phase !== 'flying') return 1;
       const g = SSM.CONSTANTS.GRAVITY;
       let highestY = 0;
       let maxEstRemSim = 0;
       let aliveMissiles = 0;
-      let allNearGround = true;
-      let anyStage1Liftoff = false;
 
       for (const m of this.missiles) {
         if (!m.alive) continue;
         aliveMissiles++;
         if (m.y > highestY) highestY = m.y;
 
-        if (m.y >= 160 || m.vy > 25) allNearGround = false;
-        if (m.burning && m.currentStage === 1 && m.y < 120 && m.vy > 0) {
-          anyStage1Liftoff = true;
-        }
-
-        // Estimate true remaining simulation seconds (accounting for both ballistic arc AND terminal-velocity air drag!)
+        // Estimate true remaining simulation seconds (accounting for both ballistic arc AND terminal-velocity air drag)
         let estRem;
         if (m.vy > 0) {
           const tApex = m.vy / g;
@@ -172,14 +181,33 @@
 
       const hasAliveSubs = this.submunitions.some((sub) => sub.alive);
       if (aliveMissiles === 0 && hasAliveSubs) return 1.25;
-      if (anyStage1Liftoff && highestY < 180) return 1.45;
-      if (allNearGround && highestY < 160) return 1.35;
 
-      // Keep total real-time flight crisp (~5-9s) regardless of altitude, steep angle, or multi-salvo spread
+      // Smoothly ramp warp with altitude (0 -> 1 between 35m and 320m) so liftoff, engine cutoff, and landing have ZERO sudden jumps!
+      const rawBlend = Math.max(0, Math.min(1, (highestY - 35) / 285));
+      const smoothBlend = rawBlend * rawBlend * (3 - 2 * rawBlend);
+
       const elapsedBoost = 1 + Math.max(0, (this.flightElapsedReal || 0) - 4.5) * 0.55;
       const targetRealSec = 4.2;
-      const desiredWarp = Math.max(1.6, (maxEstRemSim / targetRealSec) * elapsedBoost);
-      return Math.min(12000, desiredWarp);
+      const cruiseWarp = Math.min(12000, Math.max(1.45, (maxEstRemSim / targetRealSec) * elapsedBoost));
+
+      return 1.45 + (cruiseWarp - 1.45) * smoothBlend;
+    }
+
+    getDynamicTimeWarp(dt = 0) {
+      if (this.phase !== 'flying') return 1;
+      const target = this._computeTargetTimeWarp();
+      if (!this.currentWarp || !Number.isFinite(this.currentWarp)) {
+        this.currentWarp = 1.45;
+      }
+      if (dt > 0) {
+        // Log-space exponential smoothing guarantees buttery-smooth acceleration & deceleration with zero teleport lurch
+        const rate = target > this.currentWarp ? 4.2 : 7.5;
+        const alpha = 1 - Math.exp(-dt * rate);
+        const logCur = Math.log(Math.max(1, this.currentWarp));
+        const logTgt = Math.log(Math.max(1, target));
+        this.currentWarp = Math.exp(logCur + (logTgt - logCur) * alpha);
+      }
+      return this.currentWarp;
     }
 
     step(dt, userSpeedMult = 1) {
@@ -198,6 +226,9 @@
           this.fireZones.splice(i, 1);
         }
       }
+
+      // Step visual flares & SAMs during impact_hold / reloading too
+      this._stepFlares(dt);
 
       if (this.phase === 'ready') return;
 
@@ -225,8 +256,20 @@
         return;
       }
 
+      // Process real-time delayed chain-reaction explosions so players see & hear cascading blasts!
+      if (this.pendingChains.length > 0) {
+        for (let i = this.pendingChains.length - 1; i >= 0; i--) {
+          const ch = this.pendingChains[i];
+          ch.delay -= dt;
+          if (ch.delay <= 0) {
+            this.pendingChains.splice(i, 1);
+            this._triggerChainExplosion(ch);
+          }
+        }
+      }
+
       this.flightElapsedReal = (this.flightElapsedReal || 0) + dt;
-      const warp = this.getDynamicTimeWarp();
+      const warp = this.getDynamicTimeWarp(dt);
       const totalSimDt = dt * warp * userSpeedMult;
       const maxSubStep = warp > 20 ? Math.min(0.6, warp * 0.01) : 1 / 45;
       const subSteps = Math.max(1, Math.min(48, Math.ceil(totalSimDt / maxSubStep)));
@@ -419,13 +462,251 @@
         this.leadMissile = lead;
       }
 
-      if (activeCount === 0 && this.pendingSalvo.length === 0) {
+      // Step enemy SAM Air Defenses (active past 2 km; jammed by EMP ammo!)
+      this._stepAirDefense(dt, s);
+
+      if (activeCount === 0 && this.pendingSalvo.length === 0 && this.pendingChains.length === 0) {
         this.phase = 'impact_hold';
         const wasNuke = this.runStats && this.runStats.ammoId === 'nuke';
         this.phaseTimer = wasNuke ? 2.4 : this.fireZones.length > 0 ? 1.5 : 1.15;
         if (this.callbacks.onSalvoComplete) {
           this.callbacks.onSalvoComplete(this.runStats);
         }
+      }
+    }
+
+    _stepFlares(dt) {
+      for (let i = this.flares.length - 1; i >= 0; i--) {
+        const f = this.flares[i];
+        f.life -= dt;
+        if (f.life <= 0 || f.y <= 0) {
+          this.flares.splice(i, 1);
+          continue;
+        }
+        f.vy -= SSM.CONSTANTS.GRAVITY * 1.4 * dt;
+        f.vx *= 0.96;
+        f.x += f.vx * dt;
+        f.y = Math.max(0, f.y + f.vy * dt);
+      }
+    }
+
+    _stepAirDefense(dt, stats) {
+      const ammoId = stats.ammoDef ? stats.ammoDef.id : 'he';
+
+      // Launch SAM interceptors from intact Bosses & Radar/Citadel sites past 2,000m (jammed by EMP!)
+      if (ammoId !== 'emp') {
+        for (const m of this.missiles) {
+          if (!m.alive || m.vy >= 0 || m.y < 110 || m.y > 1600 || m.x < 1600) continue;
+          const nearby = this.rangeTargets.queryRange(m.x - 200, m.x + 1200);
+          for (const site of nearby) {
+            if (site.destroyed) continue;
+            const isAirDef = site.isBoss || site.type === 'radar' || site.type === 'citadel';
+            if (!isAirDef || site.x < 1800) continue;
+            const siteKey = `${site.isBoss ? 'B' : 'T'}_${site.id}`;
+            if (this.firedSamSites.has(siteKey)) continue;
+
+            const dist = Math.hypot(m.x - site.x, m.y);
+            if (dist <= 1350 && dist >= 160) {
+              this.firedSamSites.add(siteKey);
+              this.runStats.samsFired++;
+              const dirX = (m.x - site.x) / dist;
+              const dirY = m.y / dist;
+              const samSpeed = Math.max(180, Math.min(460, Math.hypot(m.vx, m.vy) * 0.92));
+              const sam = {
+                x: site.x,
+                y: 12,
+                vx: dirX * samSpeed,
+                vy: dirY * samSpeed,
+                speed: samSpeed,
+                angle: Math.atan2(dirY, dirX),
+                targetMissile: m,
+                spoofed: false,
+                spoofFlare: null,
+                life: 4.5,
+                alive: true,
+                trail: [{ x: site.x, y: 12 }],
+              };
+              this.samMissiles.push(sam);
+              if (this.callbacks.onSamLaunched) {
+                this.callbacks.onSamLaunched(sam, site);
+              }
+              break;
+            }
+          }
+        }
+      }
+
+      // Guide active SAM missiles & trigger Flare Decoys or Mid-Air Intercepts
+      for (let i = this.samMissiles.length - 1; i >= 0; i--) {
+        const sam = this.samMissiles[i];
+        sam.life -= dt;
+        if (!sam.alive || sam.life <= 0 || sam.y <= 0) {
+          this.samMissiles.splice(i, 1);
+          continue;
+        }
+
+        const target = sam.spoofed ? sam.spoofFlare : sam.targetMissile;
+        if (target && (sam.spoofed ? target.life > 0 : target.alive)) {
+          const dx = target.x - sam.x;
+          const dy = target.y - sam.y;
+          const dist = Math.hypot(dx, dy);
+
+          // Auto-deploy Chaff & Flares when SAM closes within 220m!
+          if (!sam.spoofed && dist < 220 && target.flaresLeft > 0) {
+            target.flaresLeft--;
+            const flare = {
+              x: target.x,
+              y: target.y,
+              vx: target.vx * 0.4 - 45 + (Math.random() - 0.5) * 40,
+              vy: target.vy * 0.3 - 35,
+              life: 1.8,
+            };
+            this.flares.push(flare);
+            // Spawn 2 extra visual decoy sparks
+            this.flares.push({
+              x: target.x,
+              y: target.y,
+              vx: target.vx * 0.35 + 35,
+              vy: target.vy * 0.25 - 50,
+              life: 1.5,
+            });
+
+            const evadeRoll = Math.random();
+            const evadeThreshold = Math.min(0.97, (stats.flareEvadeChance || 0.4) + (ammoId === 'nuke' ? 0.25 : 0));
+            if (evadeRoll <= evadeThreshold) {
+              sam.spoofed = true;
+              sam.spoofFlare = flare;
+              this.runStats.samsEvaded++;
+              if (this.callbacks.onFlareEvade) {
+                this.callbacks.onFlareEvade(target, sam);
+              }
+            }
+          }
+
+          // Steer toward target (or spoofed flare)
+          if (dist > 1) {
+            const desiredVx = (dx / dist) * sam.speed;
+            const desiredVy = (dy / dist) * sam.speed;
+            const turn = Math.min(1, dt * 3.8);
+            sam.vx += (desiredVx - sam.vx) * turn;
+            sam.vy += (desiredVy - sam.vy) * turn;
+          }
+
+          // Proximity detonation check
+          if (dist < 24) {
+            sam.alive = false;
+            this.samMissiles.splice(i, 1);
+            if (sam.spoofed) {
+              // Harmless mid-air decoy detonation!
+              if (this.callbacks.onSamDecoyBlast) {
+                this.callbacks.onSamDecoyBlast(sam.x, sam.y);
+              }
+            } else if (target.nukeArmorHits > 0) {
+              // Heavy armored Tactical Nuke shrugs off 1 SAM hit!
+              target.nukeArmorHits--;
+              this.runStats.samsEvaded++;
+              if (this.callbacks.onSamDecoyBlast) {
+                this.callbacks.onSamDecoyBlast(sam.x, sam.y);
+              }
+            } else {
+              // Mid-Air Intercept -> dramatic Airburst (still deals 55% blast damage below + distance credit!)
+              target.alive = false;
+              this.runStats.samsIntercepted++;
+              const spd = Math.hypot(target.vx, target.vy);
+              this._handleImpact(target.x, spd, stats, 0.55, false, target.maxAltitude, true);
+              if (target.x > this.runStats.maxDistance) {
+                this.runStats.maxDistance = target.x;
+              }
+              this.lastImpactX = target.x;
+              this.lastTrail = target.trail.slice();
+              if (this.callbacks.onSamIntercept) {
+                this.callbacks.onSamIntercept(target, sam);
+              }
+            }
+            continue;
+          }
+        }
+
+        sam.x += sam.vx * dt;
+        sam.y += sam.vy * dt;
+        sam.angle = Math.atan2(sam.vy, sam.vx);
+        sam.trail.push({ x: sam.x, y: sam.y });
+        if (sam.trail.length > 26) sam.trail.shift();
+      }
+    }
+
+    _triggerChainExplosion(ch) {
+      const s = this.activeStats;
+      const chainStep = ch.step;
+      const chainMult = Math.min(2.6, 1 + chainStep * 0.35);
+      if (chainStep > this.runStats.maxChain) {
+        this.runStats.maxChain = chainStep;
+      }
+
+      const radius = Math.max(95, Math.min(340, s.blastRadius * 1.15));
+      const baseDmg = ch.sourceDamage * chainMult;
+      let dealtDamage = Math.round(baseDmg * 0.45);
+      let destroyedHere = 0;
+      let bountyHere = Math.round((25 + ch.x * 0.04) * chainMult);
+      let bossDmgHere = 0;
+
+      const nearby = this.rangeTargets.queryRange(ch.x - radius, ch.x + radius);
+      for (const t of nearby) {
+        if (t.destroyed) continue;
+        const dist = Math.abs(t.x - ch.x);
+        if (dist > radius + t.width * 0.5) continue;
+        const falloff = 1 - 0.55 * (dist / Math.max(1, radius + t.width * 0.5));
+        const dmg = Math.round(baseDmg * falloff);
+        t.hp -= dmg;
+        t.hitFlash = 1.0;
+        dealtDamage += dmg;
+        if (t.isBoss) bossDmgHere += dmg;
+        if (t.hp <= 0) {
+          t.hp = 0;
+          t.destroyed = true;
+          destroyedHere++;
+          bountyHere += Math.round(t.bounty * chainMult);
+          if (t.volatile && chainStep < 6) {
+            this.pendingChains.push({
+              x: t.x,
+              sourceDamage: Math.max(baseDmg * 0.75, t.maxHp * 1.1),
+              step: chainStep + 1,
+              delay: 0.16,
+            });
+          }
+          if (t.isBoss) {
+            this.runStats.bossesDefeated++;
+            if (this.callbacks.onBossDefeated) {
+              this.callbacks.onBossDefeated(t);
+            }
+          }
+        }
+      }
+
+      this.rangeTargets.addCrater(ch.x, radius * 0.35);
+      this.runStats.totalDamage += dealtDamage;
+      this.runStats.bossDamage += bossDmgHere;
+      this.runStats.targetsDestroyed += destroyedHere;
+      this.runStats.targetBounty += bountyHere;
+      this.runStats.impacts++;
+
+      if (this.callbacks.onImpact) {
+        this.callbacks.onImpact({
+          x: ch.x,
+          radius,
+          damage: dealtDamage,
+          peakDamage: baseDmg,
+          destroyedCount: destroyedHere,
+          bounty: bountyHere,
+          hitTargets: [],
+          isSubmunition: false,
+          isChain: true,
+          chainStep,
+          chainMult,
+          ammoId: 'incendiary',
+          ammoColor: '#fde047',
+          warheadTier: s.warheadTier,
+        });
       }
     }
 
@@ -463,7 +744,7 @@
       }
     }
 
-    _handleImpact(impactX, impactSpeed, stats, scaleFactor, isSubmunition, peakAltitude = 0) {
+    _handleImpact(impactX, impactSpeed, stats, scaleFactor, isSubmunition, peakAltitude = 0, isAirburst = false) {
       const ammo = stats.ammoDef || SSM.AMMO_TYPES[0];
       const radius = stats.blastRadius * (isSubmunition ? 0.55 : 1.0);
       const speedRatio = Math.min(25, impactSpeed / 80);
@@ -476,11 +757,12 @@
       let destroyedHere = 0;
       let bountyHere = 0;
       let bossDmgHere = 0;
+      let isCritHit = false;
       const hitTargets = [];
 
       // Incendiary Napalm adds roaring fire pool & extra burn damage!
       const burnBonusMult = ammo.burnTicks > 0 ? 1 + ammo.burnTicks * 0.14 : 1.0;
-      if (ammo.burnTicks > 0 && !isSubmunition) {
+      if (ammo.burnTicks > 0 && !isSubmunition && !isAirburst) {
         this.fireZones.push({
           x: impactX,
           radius: radius * 0.85,
@@ -498,6 +780,13 @@
         const norm = Math.max(0, Math.min(1, dist / Math.max(1, radius + t.width * 0.5)));
         const falloff = 1 - 0.72 * norm * norm;
 
+        // Direct-Hit Bullseye Critical Strike (1.75x!) when impacting directly on top of a structure or Boss!
+        const directHit = !isAirburst && !t.destroyed && dist <= Math.max(18, t.width * 0.58);
+        const critMult = directHit ? 1.75 : 1.0;
+        if (directHit) {
+          isCritHit = true;
+        }
+
         // Ammo armor/shield interactions
         let typeMult = t.volatile ? 1.4 : 1.0;
         if (t.armored || t.isBoss) {
@@ -507,7 +796,7 @@
           typeMult *= 1.8;
         }
 
-        // Boss shield mitigation (shredded by Bunker Buster or EMP!)
+        // Boss shield mitigation (shredded by Bunker Buster, EMP, or Nuke!)
         let shieldMitigation = 1.0;
         let shieldBroken = false;
         if (t.isBoss && t.shieldActive) {
@@ -519,7 +808,9 @@
           }
         }
 
-        const dmg = Math.round(peakDamage * falloff * typeMult * burnBonusMult * shieldMitigation);
+        const dmg = Math.round(
+          peakDamage * falloff * typeMult * burnBonusMult * shieldMitigation * critMult
+        );
 
         if (!t.destroyed) {
           t.hp -= dmg;
@@ -533,9 +824,15 @@
             t.destroyed = true;
             wasDestroyed = true;
             destroyedHere++;
-            bountyHere += t.bounty;
+            bountyHere += Math.round(t.bounty * (directHit ? 1.35 : 1.0));
+            // Volatile Fuel Depots trigger real cascading Chain-Reaction secondary shockwaves!
             if (t.volatile) {
-              dealtDamage += Math.round(t.maxHp * 0.85);
+              this.pendingChains.push({
+                x: t.x,
+                sourceDamage: Math.max(peakDamage * 0.85, t.maxHp * 1.25),
+                step: 1,
+                delay: 0.16,
+              });
             }
             if (t.isBoss) {
               this.runStats.bossesDefeated++;
@@ -550,13 +847,20 @@
             damage: dmg,
             destroyed: wasDestroyed,
             shieldBroken,
+            directHit,
           });
         } else {
           dealtDamage += Math.round(dmg * 0.15);
         }
       }
 
-      this.rangeTargets.addCrater(impactX, radius * 0.45);
+      if (isCritHit) {
+        this.runStats.crits++;
+      }
+
+      if (!isAirburst) {
+        this.rangeTargets.addCrater(impactX, radius * 0.45);
+      }
 
       this.runStats.totalDamage += dealtDamage;
       this.runStats.bossDamage += bossDmgHere;
@@ -575,6 +879,8 @@
           bounty: bountyHere,
           hitTargets,
           isSubmunition,
+          isAirburst,
+          isCrit: isCritHit,
           ammoId: ammo.id,
           ammoColor: ammo.color,
           warheadTier: stats.warheadTier,

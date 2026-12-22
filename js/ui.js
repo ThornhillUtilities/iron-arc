@@ -10,6 +10,7 @@
     aerodynamics: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="7" y="1" width="2" height="3" fill="#38bdf8"/><rect x="6" y="4" width="4" height="3" fill="#e2e8f0"/><rect x="5" y="7" width="6" height="4" fill="#cbd5e1"/><rect x="3" y="11" width="10" height="3" fill="#475569"/><rect x="7" y="5" width="2" height="6" fill="#38bdf8"/></svg>`,
     stages: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="1" width="4" height="4" fill="#ef4444"/><rect x="5" y="5" width="6" height="3" fill="#f8fafc"/><rect x="5" y="9" width="6" height="3" fill="#f59e0b"/><rect x="4" y="13" width="8" height="2" fill="#64748b"/><rect x="7" y="8" width="2" height="1" fill="#fde047"/></svg>`,
     guidance: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="7" y="1" width="2" height="4" fill="#4ade80"/><rect x="7" y="11" width="2" height="4" fill="#4ade80"/><rect x="1" y="7" width="4" height="2" fill="#4ade80"/><rect x="11" y="7" width="4" height="2" fill="#4ade80"/><rect x="4" y="4" width="8" height="1" fill="#22c55e"/><rect x="4" y="11" width="8" height="1" fill="#22c55e"/><rect x="4" y="4" width="1" height="8" fill="#22c55e"/><rect x="11" y="4" width="1" height="8" fill="#22c55e"/><rect x="7" y="7" width="2" height="2" fill="#ef4444"/></svg>`,
+    flares: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="3" y="3" width="4" height="4" fill="#fde047"/><rect x="4" y="4" width="2" height="2" fill="#ffffff"/><rect x="9" y="5" width="4" height="4" fill="#f97316"/><rect x="10" y="6" width="2" height="2" fill="#fef08a"/><rect x="4" y="9" width="5" height="5" fill="#fde047"/><rect x="5" y="10" width="3" height="3" fill="#ffffff"/></svg>`,
     launchRail: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="2" y="12" width="12" height="3" fill="#64748b"/><rect x="3" y="9" width="4" height="3" fill="#94a3b8"/><rect x="6" y="7" width="4" height="3" fill="#f59e0b"/><rect x="9" y="4" width="4" height="3" fill="#f59e0b"/><rect x="11" y="2" width="3" height="3" fill="#fde047"/></svg>`,
     railAssist: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="8" y="1" width="3" height="3" fill="#38bdf8"/><rect x="6" y="4" width="4" height="3" fill="#7dd3fc"/><rect x="4" y="7" width="8" height="2" fill="#ffffff"/><rect x="6" y="9" width="4" height="3" fill="#38bdf8"/><rect x="5" y="12" width="3" height="3" fill="#0284c7"/></svg>`,
     autoloader: `<svg viewBox="0 0 16 16" shape-rendering="crispEdges"><rect x="6" y="2" width="4" height="12" fill="#94a3b8"/><rect x="2" y="6" width="12" height="4" fill="#94a3b8"/><rect x="4" y="4" width="8" height="8" fill="#cbd5e1"/><rect x="6" y="6" width="4" height="4" fill="#0f172a"/><rect x="7" y="7" width="2" height="2" fill="#f59e0b"/></svg>`,
@@ -38,6 +39,7 @@
         patents: document.getElementById('hud-patents'),
         btnSpeed: document.getElementById('btn-speed'),
         btnMilestones: document.getElementById('btn-milestones'),
+        btnMusic: document.getElementById('btn-music'),
         btnMute: document.getElementById('btn-mute'),
         btnSettings: document.getElementById('btn-settings'),
 
@@ -92,6 +94,7 @@
         dotLauncher: document.getElementById('dot-launcher'),
         dotExplosive: document.getElementById('dot-explosive'),
         specsStrip: document.getElementById('specs-strip'),
+        btnAutoBuy: document.getElementById('btn-autobuy'),
         contractTitle: document.getElementById('contract-title'),
         contractReward: document.getElementById('contract-reward'),
         contractDesc: document.getElementById('contract-desc'),
@@ -111,6 +114,7 @@
         techList: document.getElementById('tech-list'),
         modalSettings: document.getElementById('modal-settings'),
         settingsStats: document.getElementById('settings-stats'),
+        hofList: document.getElementById('hof-list'),
         btnSaveNow: document.getElementById('btn-save-now'),
         btnResetSave: document.getElementById('btn-reset-save'),
       };
@@ -155,7 +159,9 @@
       this.el.btnNuke.addEventListener('click', () => this.handlers.onToggleNuke());
 
       this.el.btnAuto.addEventListener('click', () => this.handlers.onToggleAuto());
+      this.el.btnAutoBuy.addEventListener('click', () => this.handlers.onToggleAutoBuy());
       this.el.btnSpeed.addEventListener('click', () => this.handlers.onCycleSpeed());
+      this.el.btnMusic.addEventListener('click', () => this.handlers.onToggleMusic());
       this.el.btnMute.addEventListener('click', () => this.handlers.onToggleMute());
       this.el.btnPrestige.addEventListener('click', () => this.handlers.onPrestige());
 
@@ -395,7 +401,18 @@
 
       this.el.btnSpeed.textContent = `${state.simSpeed}x`;
       this.el.btnSpeed.classList.toggle('active-speed', state.simSpeed > 1);
+      this.el.btnMusic.textContent = state.musicEnabled ? 'BGM ON' : 'BGM OFF';
+      this.el.btnMusic.classList.toggle('active-music', !!state.musicEnabled);
       this.el.btnMute.textContent = state.muted ? 'SFX OFF' : 'SFX ON';
+
+      // R&D Auto-Buyer toggle button
+      if (stats.hasAutoBuyer) {
+        this.el.btnAutoBuy.classList.remove('hidden');
+        this.el.btnAutoBuy.classList.toggle('active', !!state.autoBuy);
+        this.el.btnAutoBuy.textContent = state.autoBuy ? 'AUTO-BUY: ON' : 'AUTO-BUY: OFF';
+      } else {
+        this.el.btnAutoBuy.classList.add('hidden');
+      }
 
       // Angle & Throttle controls (reflect locked boss firing solution when active)
       const activeSol = targetingInfo.activeBossSolution;
@@ -643,12 +660,30 @@
         ['TARGETS KILLED', SSM.formatNumber(state.totalTargetsDestroyed)],
         ['BOSSES DESTROYED', SSM.formatNumber(state.bossesDestroyed || 0)],
         ['CONTRACTS DONE', SSM.formatNumber(state.contractsCompleted || 0)],
-        ['BEST DAMAGE', SSM.formatNumber(state.bestDamage)],
+        ['BULLSEYE CRITS', SSM.formatNumber(state.totalCrits || 0)],
+        ['MAX CHAIN COMBO', state.bestChainCombo ? `x${(1 + state.bestChainCombo * 0.55).toFixed(1)}` : 'NONE'],
+        ['SAMS EVADED', SSM.formatNumber(state.samsEvaded || 0)],
+        ['NUKES LAUNCHED', SSM.formatNumber(state.nukesLaunched || 0)],
         ['LIFETIME RANGE', SSM.formatDistance(Math.max(state.bestDistance, state.lifetimeBestDistance))],
       ];
       this.el.settingsStats.innerHTML = items
         .map(([k, v]) => `<div class="s-box"><div class="k">${k}</div><div class="v">${v}</div></div>`)
         .join('');
+
+      const hof = state.hallOfFame || [];
+      if (hof.length === 0) {
+        this.el.hofList.innerHTML = `<div class="hof-row"><span>Launch strikes to record Hall of Fame entries!</span></div>`;
+      } else {
+        this.el.hofList.innerHTML = hof
+          .map(
+            (entry, i) => `
+          <div class="hof-row">
+            <span><span class="hof-rank">#${i + 1}</span>${SSM.formatDistance(entry.distance)} · ${SSM.formatNumber(entry.damage)} DMG · ${(entry.ammo || 'he').toUpperCase()}${entry.chain > 0 ? ` · CHAIN ${entry.chain}` : ''}</span>
+            <span class="hof-pay">+${SSM.formatMoney(entry.pay)}</span>
+          </div>`
+          )
+          .join('');
+      }
     }
   }
 

@@ -349,6 +349,7 @@ console.log('--- Running Surface-to-Surface Missile Incremental Tests ---');
   state.levels.railAssist = 6;
   state.levels.warheadYield = 8;
   state.levels.blastRadius = 4;
+  state.levels.flares = 10; // Equipped with Chaff & Flares to evade Boss SAM air defenses
   state.selectedAmmo = 'bunkerBuster';
   const stats = SSM.computeStats(state);
 
@@ -439,6 +440,86 @@ console.log('--- Running Surface-to-Surface Missile Incremental Tests ---');
     res.simSeconds < 12,
     `Steep multi-salvo + cluster flight must complete quickly (<12s), got ${res.simSeconds.toFixed(2)}s`
   );
+}
+
+// 13. Direct-Hit Crit, Volatile Fuel Depot Chain-Reaction, SAM Air Defenses, Auto-Buyer, Offline & Hall of Fame
+{
+  // Direct-Hit Crit & Chain-Reaction test
+  const state = SSM.createInitialState();
+  state.levels.warheadYield = 6;
+  state.levels.blastRadius = 3;
+  const stats = SSM.computeStats(state);
+  const targets = new SSM.RangeTargets();
+  targets.ensureGeneratedTo(3000);
+
+  // Inject two neighboring fuel depots to guarantee a direct crit + chain reaction cascade
+  const fd1 = { id: 9991, x: 800, type: 'fuelDepot', name: 'Fuel Depot', width: 44, height: 28, volatile: true, maxHp: 50, hp: 50, bounty: 100, destroyed: false, hitFlash: 0 };
+  const fd2 = { id: 9992, x: 890, type: 'fuelDepot', name: 'Fuel Depot', width: 44, height: 28, volatile: true, maxHp: 50, hp: 50, bounty: 100, destroyed: false, hitFlash: 0 };
+  targets.targets.push(fd1, fd2);
+  targets.targets.sort((a, b) => a.x - b.x);
+
+  const sim = new SSM.BallisticSimulation(targets, {});
+  sim.activeStats = stats;
+  sim.phase = 'flying';
+  sim.runStats = { totalDamage: 0, bossDamage: 0, targetsDestroyed: 0, bossesDefeated: 0, targetBounty: 0, impacts: 0, crits: 0, maxChain: 0, samsFired: 0, samsEvaded: 0, samsIntercepted: 0, impactPositions: [] };
+  sim._handleImpact(800, 140, stats, 1.0, false, 300);
+  assert.ok(sim.runStats.crits >= 1, 'Direct impact on Fuel Depot must score a Bullseye Crit');
+  assert.ok(sim.pendingChains.length >= 1, 'Destroying a volatile Fuel Depot must queue a chain explosion');
+  // Step simulation so chain cascade resolves
+  for (let i = 0; i < 60; i++) sim.step(1 / 60, 1);
+  assert.strictEqual(fd2.destroyed, true, 'Chain explosion must destroy neighboring Fuel Depot');
+  assert.ok(sim.runStats.maxChain >= 1, 'Chain combo counter should increment');
+  console.log(`✓ Direct-Hit Crit (${sim.runStats.crits}) & Chain-Reaction (chain=${sim.runStats.maxChain}) verified!`);
+
+  // Flare Upgrade, Auto-Buyer, Offline Earnings & Hall of Fame
+  state.patents = 10;
+  state.totalPatentsEarned = 10;
+  assert.strictEqual(SSM.buyTechNode(state, 'autoBuyer'), true, 'Should unlock Auto-Buyer tech');
+  state.autoBuy = true;
+  state.money = 2000;
+  const bought = SSM.runAutoBuyer(state);
+  assert.ok(bought >= 3, 'Auto-Buyer should purchase multiple affordable upgrades');
+
+  state.levels.flares = 5;
+  const flareStats = SSM.computeStats(state);
+  assert.ok(flareStats.flareCharges >= 3 && flareStats.flareEvadeChance >= 0.6, 'Chaff & Flares upgrade must grant decoy charges & evade chance');
+
+  state.launches = 10;
+  state.bestDistance = 2500;
+  state.bestDamage = 1200;
+  state.lastSavedAt = Date.now() - 600 * 1000; // 10 min ago
+  const offline = SSM.calculateOfflineEarnings(state, Date.now());
+  assert.ok(offline && offline.earned > 0, 'Offline earnings should compute positive reward after 10 min away');
+
+  SSM.recordHallOfFame(state, { distance: 2500, damage: 1200, totalPay: 850, ammoId: 'emp', maxChain: 2 });
+  assert.strictEqual(state.hallOfFame.length, 1, 'Hall of Fame records landmark strike');
+  console.log(`✓ Flares (${flareStats.flareCharges} charges), Auto-Buyer (${bought} bought), Offline (+$${offline.earned}) & Hall of Fame verified!`);
+}
+
+// 14. Smooth time-warp transition test (zero discontinuous jump when rocket stops accelerating!)
+{
+  const state = SSM.createInitialState();
+  state.levels.propellant = 5;
+  state.levels.thruster = 6;
+  const stats = SSM.computeStats(state);
+  const targets = new SSM.RangeTargets();
+  let done = false;
+  const sim = new SSM.BallisticSimulation(targets, { onSalvoComplete: () => (done = true) });
+  sim.launch(state, stats);
+
+  let prevWarp = sim.currentWarp;
+  let maxRatio = 1;
+  while (!done) {
+    sim.step(1 / 60, 1);
+    const cur = sim.currentWarp;
+    if (prevWarp > 0 && cur > 0) {
+      const ratio = Math.max(cur / prevWarp, prevWarp / cur);
+      if (ratio > maxRatio) maxRatio = ratio;
+    }
+    prevWarp = cur;
+  }
+  console.log(`✓ Time-warp smoothness verified: max single-frame warp ratio = ${maxRatio.toFixed(3)}x`);
+  assert.ok(maxRatio < 1.35, `Time-warp must transition smoothly without jumps, got ${maxRatio.toFixed(3)}x`);
 }
 
 console.log('ALL TESTS PASSED!');
