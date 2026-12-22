@@ -104,7 +104,11 @@
         renderer.spawnStageSeparation(missile);
       },
       onImpact(info) {
-        audio.playExplosion(info.warheadTier, info.isSubmunition, info.ammoId || 'he');
+        if (info.isQuake) {
+          audio.playSeismicQuake();
+        } else {
+          audio.playExplosion(info.warheadTier, info.isSubmunition, info.ammoId || 'he');
+        }
         if (info.isChain) {
           audio.playChainBlast(info.chainStep || 1);
         } else if (info.isCrit) {
@@ -112,10 +116,21 @@
         }
         if (info.hitTargets && info.hitTargets.some((h) => h.shieldBroken)) {
           audio.playShieldBreak();
-        } else if (info.destroyedCount > 0 && !info.isSubmunition) {
+        } else if (info.destroyedCount > 0 && !info.isSubmunition && !info.isQuake) {
           audio.playTargetDestroy();
         }
         renderer.spawnExplosion(info);
+      },
+      onOverclockLaunch() {
+        audio.playOverclock();
+        ui.showToast('⚡ OVERCLOCKED LAUNCH! (+30% SPEED, +40% YIELD)');
+      },
+      onSkipBounce(missile) {
+        audio.playSkipBounce(missile.skipNumber);
+      },
+      onCrateJackpot(x, bonus) {
+        audio.playCrateJackpot();
+        renderer.spawnMidAirBlast(x, 38, `CRATE +${SSM.formatMoney(bonus)}!`);
       },
       onSamLaunched() {
         audio.playSamLaunch();

@@ -522,4 +522,40 @@ console.log('--- Running Surface-to-Surface Missile Incremental Tests ---');
   assert.ok(maxRatio < 1.35, `Time-warp must transition smoothly without jumps, got ${maxRatio.toFixed(3)}x`);
 }
 
+// 15. Creative upgrades check: Glide Wings, Skip-Bomb, Seismic Quakes, Laser Paint, Overclock & Scrap Siphon
+{
+  // Glide Wings extend range meaningfully
+  const baseSt = SSM.createInitialState();
+  baseSt.levels.thruster = 3;
+  baseSt.levels.propellant = 3;
+  const baseRes = runFullSalvo(baseSt);
+
+  const glideSt = SSM.createInitialState();
+  glideSt.levels.thruster = 3;
+  glideSt.levels.propellant = 3;
+  glideSt.levels.glideWings = 6;
+  const glideRes = runFullSalvo(glideSt);
+  assert.ok(
+    glideRes.completedStats.maxDistance > baseRes.completedStats.maxDistance * 1.15,
+    'Glide Wings must meaningfully extend range'
+  );
+
+  // Skip-Bomb Warhead skips across ground & triggers multiple detonations
+  const skipSt = SSM.createInitialState();
+  skipSt.levels.thruster = 4;
+  skipSt.levels.skipHull = 3;
+  skipSt.levels.seismicCharge = 3;
+  skipSt.levels.laserDesignator = 3;
+  skipSt.levels.scrapSiphon = 5;
+  skipSt.levels.overclockCap = 5;
+  const skipRes = runFullSalvo(skipSt);
+  assert.ok(skipRes.completedStats.skips >= 2, `Skip-Bomb lv3 should bounce >=2 times, got ${skipRes.completedStats.skips}`);
+  assert.ok(skipRes.completedStats.quakes >= 2, `Seismic Tremor Core lv3 should trigger >=2 aftershocks, got ${skipRes.completedStats.quakes}`);
+  assert.ok(skipRes.stats.laserBonusMult > 1.5, 'Orbital Laser Paint should multiply painted target damage');
+  assert.ok(skipRes.stats.scrapBountyMult > 1.5 && skipRes.stats.crateChance > 0, 'Scrap Siphon should boost bounties and crate chance');
+  console.log(
+    `✓ Creative upgrades verified: Glide ${baseRes.completedStats.maxDistance.toFixed(0)}m -> ${glideRes.completedStats.maxDistance.toFixed(0)}m | Skips=${skipRes.completedStats.skips} | Quakes=${skipRes.completedStats.quakes}`
+  );
+}
+
 console.log('ALL TESTS PASSED!');

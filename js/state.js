@@ -222,6 +222,9 @@
     const flareLevel = L.flares || 0;
     const flareCharges = flareLevel > 0 ? 1 + Math.floor(flareLevel / 2) : 0;
     const flareEvadeChance = flareLevel > 0 ? Math.min(0.95, 0.35 + flareLevel * 0.06) : 0;
+    const glideLevel = L.glideWings || 0;
+    const glideLift = glideLevel > 0 ? Math.min(0.74, glideLevel * 0.065) : 0; // Counteracts fraction of gravity on powered-off descent
+    const skipCount = L.skipHull || 0;
 
     // Launcher stats
     const baseLaunchSpeed = 24 + L.launchRail * 8;
@@ -235,6 +238,9 @@
     const contractMult =
       Math.pow(1.26, L.contracts) * prestigePayMult * weatherDef.payMult * ammoDef.payMult;
     const salvoCount = 1 + L.salvoRack + overdriveLvl;
+    const overclockChance = (L.overclockCap || 0) > 0 ? Math.min(0.75, 0.1 + L.overclockCap * 0.05) : 0;
+    const laserLevel = L.laserDesignator || 0;
+    const laserBonusMult = 1 + laserLevel * 0.25;
 
     // Explosive stats (incorporating active ammo mode & ion storm EMP bonus)
     const empStormMult = ammoDef.id === 'emp' ? weatherDef.empBonus : 1.0;
@@ -246,6 +252,12 @@
       (35 + L.blastRadius * 22 + Math.pow(L.blastRadius, 1.55) * 4) * ammoDef.radiusMult;
     const kineticBonusFactor = L.thermobaric * 0.32;
     const clusterCount = L.cluster > 0 ? 2 + L.cluster * 2 : 0;
+    const seismicLevel = L.seismicCharge || 0;
+    const seismicWaves = seismicLevel > 0 ? Math.min(4, 1 + Math.floor((seismicLevel - 1) / 2)) : 0;
+    const seismicDmgRatio = seismicLevel > 0 ? 0.25 + seismicLevel * 0.1 : 0;
+    const scrapLevel = L.scrapSiphon || 0;
+    const scrapBountyMult = 1 + scrapLevel * 0.18;
+    const crateChance = scrapLevel > 0 ? Math.min(0.45, scrapLevel * 0.03) : 0;
 
     // Visual tiers (0..4)
     const launcherTier = Math.min(
@@ -271,19 +283,31 @@
       flareLevel,
       flareCharges,
       flareEvadeChance,
+      glideLevel,
+      glideLift,
+      skipCount,
       launchSpeed,
       reloadTime,
       autoLaunchUnlocked,
       contractMult,
       salvoCount,
+      overclockChance,
+      laserLevel,
+      laserBonusMult,
       warheadDamage,
       blastRadius,
       kineticBonusFactor,
       clusterCount,
+      seismicLevel,
+      seismicWaves,
+      seismicDmgRatio,
+      scrapLevel,
+      scrapBountyMult,
+      crateChance,
       prestigePayMult,
       prestigeThrustMult,
       prestigeYieldMult,
-      salvageMult: 1 + salvageLvl * 0.4,
+      salvageMult: (1 + salvageLvl * 0.4) * scrapBountyMult,
       orbitalDmgBonus: orbitalLvl * 0.35,
       orbitalPayBonus: orbitalLvl * 0.25,
       contractBrokerMult: 1 + brokerLvl * 0.5,

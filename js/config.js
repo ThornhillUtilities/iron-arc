@@ -94,6 +94,30 @@
       effectSummary: (lvl) =>
         lvl === 0 ? 'No decoys' : `${Math.min(95, 35 + lvl * 6)}% evade · ${1 + Math.floor(lvl / 2)} flares`,
     },
+    {
+      id: 'glideWings',
+      category: 'missile',
+      name: 'Deployable Glide Wings',
+      shortLabel: 'Glider',
+      icon: '🪽',
+      description: 'Spring-loaded wings unfold on descent to generate lift and surf much further downrange.',
+      baseCost: 320,
+      costMult: 1.9,
+      maxLevel: 15,
+      effectSummary: (lvl) => (lvl === 0 ? 'None' : `+${Math.round(lvl * 14)}% glide lift`),
+    },
+    {
+      id: 'skipHull',
+      category: 'missile',
+      name: 'Skip-Bomb Warhead',
+      shortLabel: 'Skips',
+      icon: '🪨',
+      description: 'Reinforced hull bounces across the terrain on impact, detonating on every skip!',
+      baseCost: 900,
+      costMult: 3.4,
+      maxLevel: 5,
+      effectSummary: (lvl) => (lvl === 0 ? 'No bounce' : `${lvl} ground skip${lvl === 1 ? '' : 's'}`),
+    },
 
     // ================= LAUNCHER =================
     {
@@ -155,6 +179,30 @@
       costMult: 5.5,
       maxLevel: 5,
       effectSummary: (lvl) => `${1 + lvl} missile${lvl === 0 ? '' : 's'}/salvo`,
+    },
+    {
+      id: 'overclockCap',
+      category: 'launcher',
+      name: 'Overclock Capacitor',
+      shortLabel: 'Overclock',
+      icon: '⚡',
+      description: 'Chance to supercharge a launch with +30% exit speed & +40% bonus warhead power!',
+      baseCost: 260,
+      costMult: 1.85,
+      maxLevel: 15,
+      effectSummary: (lvl) => (lvl === 0 ? '0% chance' : `${Math.min(75, 10 + lvl * 5)}% surge`),
+    },
+    {
+      id: 'laserDesignator',
+      category: 'launcher',
+      name: 'Orbital Laser Paint',
+      shortLabel: 'Laser',
+      icon: '🛰️',
+      description: 'Satellite fires a targeting laser onto nearby bases for massive painted-target damage!',
+      baseCost: 750,
+      costMult: 2.2,
+      maxLevel: 12,
+      effectSummary: (lvl) => (lvl === 0 ? 'Offline' : `+${lvl * 25}% painted dmg`),
     },
 
     // ================= EXPLOSIVE =================
@@ -230,6 +278,32 @@
       maxLevel: 15,
       effectSummary: (lvl) =>
         `${Math.max(12, Math.round(90 * Math.pow(0.87, lvl)))}s CD · ${(6.5 + lvl * 0.75).toFixed(1)}x`,
+    },
+    {
+      id: 'seismicCharge',
+      category: 'explosive',
+      name: 'Seismic Tremor Core',
+      shortLabel: 'Quake',
+      icon: '🌋',
+      description: 'Impacts unleash rolling subterranean earthquake aftershocks across a wider radius!',
+      baseCost: 520,
+      costMult: 2.6,
+      maxLevel: 8,
+      effectSummary: (lvl) =>
+        lvl === 0 ? 'None' : `${Math.min(4, 1 + Math.floor((lvl - 1) / 2))} tremor${lvl > 2 ? 's' : ''} · ${Math.round(25 + lvl * 10)}% dmg`,
+    },
+    {
+      id: 'scrapSiphon',
+      category: 'explosive',
+      name: 'Salvage Scrap Siphon',
+      shortLabel: 'Salvage',
+      icon: '🧲',
+      description: 'Harvests extra cash from destroyed debris with a chance for Supply Crate Jackpots!',
+      baseCost: 290,
+      costMult: 1.9,
+      maxLevel: 15,
+      effectSummary: (lvl) =>
+        lvl === 0 ? '0% bonus' : `+${lvl * 18}% scrap · ${Math.min(45, lvl * 3)}% crate`,
     },
   ];
 

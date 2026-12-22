@@ -18,6 +18,8 @@
       this.samMissiles = []; // Enemy SAM interceptors
       this.flares = [];      // Player chaff/flare decoys
       this.pendingChains = []; // Cascading chain-reaction blasts
+      this.pendingQuakes = []; // Seismic Tremor Core aftershocks
+      this.laserTarget = null; // Orbital Laser Designator painted target
       this.firedSamSites = new Set();
       this.fireZones = []; // Incendiary napalm ground pools
       this.pendingSalvo = [];
@@ -44,6 +46,8 @@
       this.samMissiles = [];
       this.flares = [];
       this.pendingChains = [];
+      this.pendingQuakes = [];
+      this.laserTarget = null;
       this.firedSamSites = new Set();
       this.fireZones = [];
       this.pendingSalvo = [];
@@ -69,6 +73,17 @@
         effectiveStats = SSM.applyPropulsionPower(stats, powerFactor);
       }
 
+      // Overclock Capacitor: chance to supercharge this launch (+30% exit speed & +40% warhead power!)
+      let overclocked = false;
+      if (effectiveStats.overclockChance > 0 && Math.random() < effectiveStats.overclockChance) {
+        overclocked = true;
+        effectiveStats = Object.assign({}, effectiveStats, {
+          // Keep Boss Lock launch speed accurate while still boosting warhead yield!
+          launchSpeed: this.lockedBossTargetX !== null ? effectiveStats.launchSpeed : effectiveStats.launchSpeed * 1.3,
+          warheadDamage: effectiveStats.warheadDamage * 1.4,
+        });
+      }
+
       this.activeStats = effectiveStats;
 
       this.runStats = {
@@ -83,6 +98,10 @@
         impacts: 0,
         crits: 0,
         maxChain: 0,
+        skips: 0,
+        quakes: 0,
+        cratesFound: 0,
+        overclocked,
         samsFired: 0,
         samsEvaded: 0,
         samsIntercepted: 0,
@@ -90,6 +109,10 @@
         ammoId: effectiveStats.ammoDef ? effectiveStats.ammoDef.id : 'he',
         impactPositions: [],
       };
+
+      if (overclocked && this.callbacks.onOverclockLaunch) {
+        this.callbacks.onOverclockLaunch();
+      }
 
       for (let i = 0; i < effectiveStats.salvoCount; i++) {
         // Tighter spread when locked onto a Boss Fortress so the entire salvo hammers the target!
@@ -137,6 +160,9 @@
           alive: true,
           flaresLeft: s.flareCharges || 0,
           nukeArmorHits: s.ammoDef && s.ammoDef.id === 'nuke' ? 1 : 0,
+          wingsDeployed: false,
+          skipsLeft: s.skipCount || 0,
+          skipNumber: 0,
           maxAltitude: 3.5,
           maxSpeed: speed,
           trail: [{ x: 0, y: 3.5, burning: true }],
@@ -256,7 +282,7 @@
         return;
       }
 
-      // Process real-time delayed chain-reaction explosions so players see & hear cascading blasts!
+      // Process real-time delayed chain-reaction explosions & seismic tremor aftershocks!
       if (this.pendingChains.length > 0) {
         for (let i = this.pendingChains.length - 1; i >= 0; i--) {
           const ch = this.pendingChains[i];
@@ -264,6 +290,17 @@
           if (ch.delay <= 0) {
             this.pendingChains.splice(i, 1);
             this._triggerChainExplosion(ch);
+          }
+        }
+      }
+
+      if (this.pendingQuakes.length > 0) {
+        for (let i = this.pendingQuakes.length - 1; i >= 0; i--) {
+          const q = this.pendingQuakes[i];
+          q.delay -= dt;
+          if (q.delay <= 0) {
+            this.pendingQuakes.splice(i, 1);
+            this._triggerSeismicWave(q);
           }
         }
       }
@@ -367,6 +404,20 @@
           ay += Math.sin(thrustAngle) * accel;
         }
 
+        // Deployable Glide Wings: pop open near apex after burnout to generate aerodynamic lift & glide further!
+        if (
+          s.glideLift > 0 &&
+          !m.burning &&
+          m.currentStage === m.totalStages &&
+          m.vy < 12 &&
+          airDensity > 0.025
+        ) {
+          m.wingsDeployed = true;
+          const atmoFactor = Math.min(1, airDensity / 0.45);
+          ay += SSM.CONSTANTS.GRAVITY * s.glideLift * atmoFactor;
+          ax += Math.min(140, Math.abs(m.vy) + 18) * s.glideLift * atmoFactor * 0.36;
+        }
+
         // Terminal guidance homing: Boss Lock precision guidance OR Guidance Fins upgrade
         if (this.lockedBossTargetX !== null && m.vy < 0 && m.y < Math.max(450, this.lockedBossTargetX * 0.35)) {
           const timeToGround = m.y / Math.max(15, -m.vy);
@@ -420,16 +471,34 @@
           this._deployCluster(m, s);
         }
 
-        // Ground impact detection
+        // Ground impact detection (+ Skip-Bomb Warhead bouncing!)
         if (m.y <= 0) {
           m.y = 0;
-          m.alive = false;
-          this._handleImpact(m.x, newSpeed, s, 1.0, false, m.maxAltitude);
+          const isSkipHit = m.skipNumber > 0;
+          const scale = isSkipHit ? Math.max(0.45, 0.78 - (m.skipNumber - 1) * 0.08) : 1.0;
+          this._handleImpact(m.x, newSpeed, s, scale, false, m.maxAltitude, false, m.skipNumber);
           if (m.x > this.runStats.maxDistance) {
             this.runStats.maxDistance = m.x;
           }
           this.lastImpactX = m.x;
           this.lastTrail = m.trail.slice();
+
+          if (m.skipsLeft > 0 && m.vx > 24) {
+            // Bounce forward across the terrain like a stone-skipping bomb!
+            m.skipsLeft--;
+            m.skipNumber++;
+            this.runStats.skips++;
+            m.y = 3;
+            m.vx = m.vx * 0.76;
+            m.vy = Math.max(26, Math.min(78, Math.abs(m.vy) * 0.52 + 22));
+            m.wingsDeployed = false;
+            m.angle = Math.atan2(m.vy, m.vx);
+            if (this.callbacks.onSkipBounce) {
+              this.callbacks.onSkipBounce(m);
+            }
+          } else {
+            m.alive = false;
+          }
         }
       }
 
@@ -460,13 +529,27 @@
 
       if (lead) {
         this.leadMissile = lead;
+        // Orbital Laser Paint: acquire nearest intact structure or Boss near predicted landing zone!
+        if (s.laserLevel > 0 && lead.vy < 0 && lead.y < 1400) {
+          const tGround = lead.y / Math.max(15, -lead.vy);
+          const predX = lead.x + lead.vx * tGround;
+          const searchR = Math.max(240, s.blastRadius * 1.8);
+          const painted = this.rangeTargets.findNearestIntact(predX, searchR);
+          if (painted) this.laserTarget = painted;
+        }
       }
 
       // Step enemy SAM Air Defenses (active past 2 km; jammed by EMP ammo!)
       this._stepAirDefense(dt, s);
 
-      if (activeCount === 0 && this.pendingSalvo.length === 0 && this.pendingChains.length === 0) {
+      if (
+        activeCount === 0 &&
+        this.pendingSalvo.length === 0 &&
+        this.pendingChains.length === 0 &&
+        this.pendingQuakes.length === 0
+      ) {
         this.phase = 'impact_hold';
+        this.laserTarget = null;
         const wasNuke = this.runStats && this.runStats.ammoId === 'nuke';
         this.phaseTimer = wasNuke ? 2.4 : this.fireZones.length > 0 ? 1.5 : 1.15;
         if (this.callbacks.onSalvoComplete) {
@@ -744,7 +827,75 @@
       }
     }
 
-    _handleImpact(impactX, impactSpeed, stats, scaleFactor, isSubmunition, peakAltitude = 0, isAirburst = false) {
+    _triggerSeismicWave(q) {
+      const s = this.activeStats;
+      const radius = q.radius;
+      const quakeDmg = q.damage;
+      let dealtDamage = Math.round(quakeDmg * 0.35);
+      let destroyedHere = 0;
+      let bountyHere = 0;
+      let bossDmgHere = 0;
+
+      const nearby = this.rangeTargets.queryRange(q.x - radius, q.x + radius);
+      for (const t of nearby) {
+        if (t.destroyed) continue;
+        const dist = Math.abs(t.x - q.x);
+        if (dist > radius + t.width * 0.5) continue;
+        const falloff = 1 - 0.55 * (dist / Math.max(1, radius + t.width * 0.5));
+        const dmg = Math.round(quakeDmg * falloff);
+        t.hp -= dmg;
+        t.hitFlash = 1.0;
+        dealtDamage += dmg;
+        if (t.isBoss) bossDmgHere += dmg;
+        if (t.hp <= 0) {
+          t.hp = 0;
+          t.destroyed = true;
+          destroyedHere++;
+          bountyHere += t.bounty;
+          if (t.isBoss) {
+            this.runStats.bossesDefeated++;
+            if (this.callbacks.onBossDefeated) {
+              this.callbacks.onBossDefeated(t);
+            }
+          }
+        }
+      }
+
+      this.runStats.totalDamage += dealtDamage;
+      this.runStats.bossDamage += bossDmgHere;
+      this.runStats.targetsDestroyed += destroyedHere;
+      this.runStats.targetBounty += bountyHere;
+      this.runStats.quakes++;
+
+      if (this.callbacks.onImpact) {
+        this.callbacks.onImpact({
+          x: q.x,
+          radius,
+          damage: dealtDamage,
+          peakDamage: quakeDmg,
+          destroyedCount: destroyedHere,
+          bounty: bountyHere,
+          hitTargets: [],
+          isSubmunition: false,
+          isQuake: true,
+          quakeWave: q.wave,
+          ammoId: 'bunkerBuster',
+          ammoColor: '#eab308',
+          warheadTier: s.warheadTier,
+        });
+      }
+    }
+
+    _handleImpact(
+      impactX,
+      impactSpeed,
+      stats,
+      scaleFactor,
+      isSubmunition,
+      peakAltitude = 0,
+      isAirburst = false,
+      skipNumber = 0
+    ) {
       const ammo = stats.ammoDef || SSM.AMMO_TYPES[0];
       const radius = stats.blastRadius * (isSubmunition ? 0.55 : 1.0);
       const speedRatio = Math.min(25, impactSpeed / 80);
@@ -808,8 +959,12 @@
           }
         }
 
+        // Orbital Laser Paint bonus when striking the satellite-painted target!
+        const isLaserPainted = !!(this.laserTarget && this.laserTarget === t && stats.laserLevel > 0);
+        const laserMult = isLaserPainted ? stats.laserBonusMult : 1.0;
+
         const dmg = Math.round(
-          peakDamage * falloff * typeMult * burnBonusMult * shieldMitigation * critMult
+          peakDamage * falloff * typeMult * burnBonusMult * shieldMitigation * critMult * laserMult
         );
 
         if (!t.destroyed) {
@@ -824,7 +979,19 @@
             t.destroyed = true;
             wasDestroyed = true;
             destroyedHere++;
-            bountyHere += Math.round(t.bounty * (directHit ? 1.35 : 1.0));
+            let targetBounty = Math.round(
+              t.bounty * (directHit ? 1.35 : 1.0) * (isLaserPainted ? 1.2 : 1.0)
+            );
+            // Salvage Scrap Siphon: chance to extract a Supply Crate Jackpot!
+            if (stats.crateChance > 0 && Math.random() < stats.crateChance) {
+              const crateBonus = Math.round(targetBounty * 1.25 + 40);
+              targetBounty += crateBonus;
+              this.runStats.cratesFound++;
+              if (this.callbacks.onCrateJackpot) {
+                this.callbacks.onCrateJackpot(t.x, crateBonus);
+              }
+            }
+            bountyHere += targetBounty;
             // Volatile Fuel Depots trigger real cascading Chain-Reaction secondary shockwaves!
             if (t.volatile) {
               this.pendingChains.push({
@@ -862,6 +1029,19 @@
         this.rangeTargets.addCrater(impactX, radius * 0.45);
       }
 
+      // Queue Seismic Tremor Core subterranean aftershocks on primary impact
+      if (!isSubmunition && !isAirburst && skipNumber === 0 && stats.seismicWaves > 0) {
+        for (let w = 1; w <= stats.seismicWaves; w++) {
+          this.pendingQuakes.push({
+            x: impactX,
+            radius: radius * (1.2 + w * 0.28),
+            damage: peakDamage * stats.seismicDmgRatio * Math.pow(0.82, w - 1),
+            wave: w,
+            delay: w * 0.26,
+          });
+        }
+      }
+
       this.runStats.totalDamage += dealtDamage;
       this.runStats.bossDamage += bossDmgHere;
       this.runStats.targetsDestroyed += destroyedHere;
@@ -881,6 +1061,7 @@
           isSubmunition,
           isAirburst,
           isCrit: isCritHit,
+          skipNumber,
           ammoId: ammo.id,
           ammoColor: ammo.color,
           warheadTier: stats.warheadTier,
@@ -955,6 +1136,19 @@
           const theta = speed > 5 ? Math.atan2(vy, vx) : rad;
           ax += Math.cos(theta) * accel;
           ay += Math.sin(theta) * accel;
+        }
+
+        // Mirror Deployable Glide Wings lift in trajectory preview so Boss Lock stays exact!
+        if (
+          stats.glideLift > 0 &&
+          !burning &&
+          stage === stats.stages &&
+          vy < 12 &&
+          airDensity > 0.025
+        ) {
+          const atmoFactor = Math.min(1, airDensity / 0.45);
+          ay += SSM.CONSTANTS.GRAVITY * stats.glideLift * atmoFactor;
+          ax += Math.min(140, Math.abs(vy) + 18) * stats.glideLift * atmoFactor * 0.36;
         }
 
         vx += ax * dt;

@@ -324,10 +324,18 @@
             : null;
         let color = destroyedCount > 0 ? '#fde047' : '#fb923c';
 
-        if (info.isChain) {
+        if (info.isQuake) {
+          label = `QUAKE #${info.quakeWave}!`;
+          subtext = `+${SSM.formatNumber(damage)} DMG`;
+          color = '#eab308';
+        } else if (info.isChain) {
           label = `CHAIN x${info.chainMult.toFixed(1)}!`;
           subtext = `+${SSM.formatNumber(damage)} DMG`;
           color = '#fde047';
+        } else if (info.skipNumber > 0) {
+          label = `SKIP x${info.skipNumber}! ${SSM.formatNumber(damage)}`;
+          subtext = subtext || 'BOUNCING WARHEAD!';
+          color = '#38bdf8';
         } else if (info.isCrit) {
           label = `CRIT! ${SSM.formatNumber(damage)}`;
           subtext = subtext || 'BULLSEYE DIRECT HIT (1.75x)';
@@ -512,6 +520,7 @@
       this._drawTerrainAndMarkers(ctx, w, h, sim.rangeTargets, state.bestDistance);
       this._drawFireZones(ctx, sim.fireZones);
       this._drawTargets(ctx, sim.rangeTargets, state.lockedBossId);
+      this._drawOrbitalLaser(ctx, sim.laserTarget);
       const displayAngle = activeBossSolution ? activeBossSolution.angleDeg : state.launchAngle;
       this._drawLauncher(ctx, displayAngle, stats, sim.phase === 'ready');
 
@@ -591,6 +600,40 @@
           ctx.restore();
         }
       }
+    }
+
+    _drawOrbitalLaser(ctx, target) {
+      if (!target || target.destroyed) return;
+      const pt = this.worldToScreen(target.x, 0);
+      if (pt.x < -40 || pt.x > this.width + 40) return;
+      const x = Math.round(pt.x);
+      const gy = Math.round(pt.y);
+      const flicker = 0.72 + 0.28 * Math.sin(this.time * 28);
+
+      ctx.save();
+      ctx.globalAlpha = flicker;
+      // Wide outer red orbital beam
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
+      ctx.fillRect(x - 6, 0, 12, gy);
+      // Bright crimson core
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(x - 2, 0, 4, gy);
+      // White-hot center filament
+      ctx.fillStyle = '#fee2e2';
+      ctx.fillRect(x - 1, 0, 2, gy);
+
+      // Ground target-lock diamond & label
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x - 14, gy - 32, 28, 28);
+      ctx.font = '700 8px "Silkscreen", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#04070d';
+      ctx.fillText('LASER PAINT', x + 1, gy - 37);
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillText('LASER PAINT', x, gy - 38);
+      ctx.restore();
     }
 
     _drawFireZones(ctx, fireZones) {
@@ -1261,7 +1304,8 @@
           stats.warheadTier,
           isLead,
           zoomScale,
-          activeAmmoId
+          activeAmmoId,
+          !!m.wingsDeployed
         );
       }
     }
@@ -1276,7 +1320,8 @@
       warheadTier,
       isLead,
       zoomScale = 1.0,
-      ammoId = 'he'
+      ammoId = 'he',
+      wingsDeployed = false
     ) {
       // Compact tactical tracking brackets around lead missile (colored subtly by ammo mode)
       if (isLead) {
@@ -1314,14 +1359,49 @@
       ctx.save();
       ctx.translate(sx, sy);
       ctx.rotate(-angleRad);
-      this._drawMissileBody(ctx, burning, missileTier, warheadTier, zoomScale, ammoId);
+      this._drawMissileBody(ctx, burning, missileTier, warheadTier, zoomScale, ammoId, wingsDeployed);
       ctx.restore();
     }
 
-    _drawMissileBody(ctx, burning, missileTier, warheadTier, scale = 1.0, ammoId = 'he') {
+    _drawMissileBody(ctx, burning, missileTier, warheadTier, scale = 1.0, ammoId = 'he', wingsDeployed = false) {
       ctx.save();
       ctx.scale(scale, scale);
       ctx.imageSmoothingEnabled = false;
+
+      // Deployable 16-bit aerodynamic delta glide wings popping out on descent!
+      if (wingsDeployed) {
+        ctx.fillStyle = '#090d16';
+        ctx.beginPath();
+        ctx.moveTo(10, -4);
+        ctx.lineTo(-16, -24);
+        ctx.lineTo(-22, -24);
+        ctx.lineTo(-10, -4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(10, 4);
+        ctx.lineTo(-16, 24);
+        ctx.lineTo(-22, 24);
+        ctx.lineTo(-10, 4);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.moveTo(7, -5);
+        ctx.lineTo(-15, -21);
+        ctx.lineTo(-19, -21);
+        ctx.lineTo(-9, -5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(7, 5);
+        ctx.lineTo(-15, 21);
+        ctx.lineTo(-19, 21);
+        ctx.lineTo(-9, 5);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       // Pick sprite based on active warhead ammo mode (each ammo visibly transforms the rocket!)
       const spriteW = ammoId === 'nuke' ? 68 + missileTier * 4 : 58 + missileTier * 4;
