@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>IRON ARC — 16-Bit Surface-to-Surface Missile Incremental</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css?v=7" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <!-- Top Tactical Pixel Header -->
+      <header class="top-bar">
+        <div class="brand">
+          <div class="brand-emblem">
+            <img src="assets/pixel/logo_emblem.jpg" alt="IRON ARC Emblem" />
+          </div>
+          <div>
+            <h1 class="brand-title">IRON ARC</h1>
+            <p class="brand-sub">BALLISTIC PROVING GROUNDS · 16-BIT</p>
+          </div>
+        </div>
+
+        <div class="resource-strip">
+          <div class="stat-pill stat-money">
+            <span class="stat-label">WAR BUDGET</span>
+            <span class="stat-value" id="hud-money">$0</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-label">BEST RANGE</span>
+            <span class="stat-value" id="hud-best-dist">0 m</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-label">LAUNCHES</span>
+            <span class="stat-value" id="hud-launches">0</span>
+          </div>
+          <div class="stat-pill stat-patents hidden" id="hud-patents-pill" title="Click to open R&amp;D Tech Tree">
+            <span class="stat-label">PATENTS (TECH)</span>
+            <span class="stat-value" id="hud-patents">0</span>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <button class="btn-icon" id="btn-speed" title="Toggle simulation speed">1x</button>
+          <button class="btn-icon btn-icon-img" id="btn-milestones" title="Distance Milestones">
+            <img src="assets/pixel/icon_trophy.jpg" class="px-btn-ico px-clip-trophy" alt="" />
+            <span>GOALS</span>
+          </button>
+          <button class="btn-icon" id="btn-mute" title="Toggle Sound Effects">SFX ON</button>
+          <button class="btn-icon" id="btn-settings" title="Save & Options">OPT</button>
+        </div>
+      </header>
+
+      <!-- Main Workspace -->
+      <main class="main-layout">
+        <!-- Left: Proving Grounds Viewport + Launch Deck -->
+        <section class="viewport-column">
+          <div class="canvas-wrapper">
+            <canvas id="game-canvas"></canvas>
+
+            <!-- Live Flight Telemetry HUD -->
+            <div class="telemetry-hud">
+              <div class="tele-item">
+                <span class="tele-lbl">DIST</span>
+                <span class="tele-val" id="tele-dist">0 m</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-lbl">ALT</span>
+                <span class="tele-val" id="tele-alt">0 m</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-lbl">VEL</span>
+                <span class="tele-val" id="tele-vel">0 m/s</span>
+              </div>
+              <div class="tele-item">
+                <span class="tele-lbl">STG</span>
+                <span class="tele-val" id="tele-stage">1/1</span>
+              </div>
+              <div class="tele-fuel-wrap">
+                <span class="tele-lbl">FUEL</span>
+                <div class="fuel-bar">
+                  <div class="fuel-fill" id="tele-fuel-fill" style="width: 100%"></div>
+                </div>
+              </div>
+              <div class="tele-weather" id="tele-weather" title="Current weather conditions">
+                <span class="tele-lbl" id="weather-name">CLEAR</span>
+                <span class="tele-val" id="weather-wind">0 M/S</span>
+              </div>
+            </div>
+
+            <!-- Interactive Boss Fortress Radar & Target Lock -->
+            <div class="boss-radar hidden" id="boss-radar">
+              <div class="boss-radar-top">
+                <button class="btn-boss-nav" id="btn-boss-prev" title="Previous Boss">&lt;</button>
+                <span class="boss-radar-name" id="boss-radar-name">BOSS: IRON BASTION</span>
+                <button class="btn-boss-nav" id="btn-boss-next" title="Next Boss">&gt;</button>
+              </div>
+              <div class="boss-radar-mid">
+                <span class="boss-radar-dist" id="boss-radar-dist">1.00 KM</span>
+                <span class="boss-radar-hp" id="boss-radar-hp">1800/1800</span>
+              </div>
+              <div class="boss-radar-bar">
+                <div class="boss-radar-fill" id="boss-radar-fill" style="width: 100%"></div>
+              </div>
+              <button class="btn-boss-lock" id="btn-boss-lock">LOCK ON TARGET</button>
+            </div>
+
+            <!-- Last Strike Payout Summary Card -->
+            <div class="strike-card hidden" id="strike-card">
+              <div class="strike-header">
+                <span class="strike-title">STRIKE REPORT</span>
+                <span class="strike-total" id="strike-total">+$0</span>
+              </div>
+              <div class="strike-rows">
+                <div class="strike-row">
+                  <span>RNG <strong id="strike-dist">0 m</strong> (<span id="strike-mult">1.0x</span>)</span>
+                  <span class="strike-amt" id="strike-dist-pay">+$0</span>
+                </div>
+                <div class="strike-row">
+                  <span>DMG <strong id="strike-dmg">0</strong></span>
+                  <span class="strike-amt" id="strike-dmg-pay">+$0</span>
+                </div>
+                <div class="strike-row" id="strike-targets-row">
+                  <span>KILLS <strong id="strike-targets">0</strong></span>
+                  <span class="strike-amt" id="strike-target-pay">+$0</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Milestone Notification Banner -->
+            <div class="toast-container" id="toast-container"></div>
+          </div>
+
+          <!-- Hazard Trim Strip -->
+          <div class="hazard-strip"></div>
+
+          <!-- Launch Control Deck -->
+          <div class="launch-deck">
+            <button class="btn-fire" id="btn-fire">
+              <span class="fire-progress" id="fire-progress"></span>
+              <img src="assets/pixel/icon_missile.jpg" class="fire-ico" alt="" />
+              <span class="fire-label" id="fire-label">FIRE MISSILE</span>
+              <span class="fire-hint">SPC</span>
+            </button>
+
+            <div class="angle-control">
+              <div class="slider-group">
+                <div class="angle-header">
+                  <label for="angle-slider">ELEV</label>
+                  <span class="angle-readout"><strong id="angle-val">45°</strong> · EST <span id="est-range">0 m</span></span>
+                </div>
+                <input type="range" id="angle-slider" min="15" max="75" value="45" step="1" />
+              </div>
+              <div class="slider-group">
+                <div class="angle-header">
+                  <label for="throttle-slider">POWER</label>
+                  <span class="angle-readout" id="throttle-val"><strong>100%</strong> · MAX</span>
+                </div>
+                <input type="range" id="throttle-slider" min="10" max="100" value="100" step="1" />
+              </div>
+            </div>
+
+            <div class="ammo-deck">
+              <div class="ammo-control" id="ammo-selector"></div>
+              <button class="btn-nuke" id="btn-nuke" title="Arm Tactical Nuke (Key: N)">
+                <span class="nuke-progress" id="nuke-progress"></span>
+                <span class="nuke-label" id="nuke-label">ARM NUKE</span>
+              </button>
+            </div>
+
+            <div class="auto-control">
+              <button class="btn-auto" id="btn-auto" disabled>
+                <span class="auto-dot" id="auto-dot"></span>
+                <span id="auto-label">AUTO: LOCKED</span>
+              </button>
+              <span class="auto-sub" id="auto-sub">AUTO-LOADER LV 1</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Upgrade Command Panel -->
+        <aside class="upgrade-panel">
+          <div class="panel-tabs" role="tablist">
+            <button class="tab-btn active" data-tab="missile" role="tab">
+              <img src="assets/pixel/icon_missile.jpg" class="tab-ico" alt="" />
+              <span>MISSILE</span>
+              <span class="tab-dot hidden" id="dot-missile"></span>
+            </button>
+            <button class="tab-btn" data-tab="launcher" role="tab">
+              <img src="assets/pixel/icon_launcher.jpg" class="tab-ico" alt="" />
+              <span>LAUNCHER</span>
+              <span class="tab-dot hidden" id="dot-launcher"></span>
+            </button>
+            <button class="tab-btn" data-tab="explosive" role="tab">
+              <img src="assets/pixel/icon_explosive.jpg" class="tab-ico" alt="" />
+              <span>WARHEAD</span>
+              <span class="tab-dot hidden" id="dot-explosive"></span>
+            </button>
+          </div>
+
+          <!-- Active Category Specs Summary -->
+          <div class="specs-strip" id="specs-strip"></div>
+
+          <!-- Active Tactical Contract Mission Strip -->
+          <div class="contract-card" id="contract-card">
+            <div class="contract-top">
+              <span class="contract-badge" id="contract-title">CONTRACT</span>
+              <span class="contract-reward" id="contract-reward">+$0</span>
+            </div>
+            <div class="contract-desc" id="contract-desc">Loading mission...</div>
+            <div class="contract-bar-wrap">
+              <div class="contract-bar">
+                <div class="contract-fill" id="contract-fill" style="width: 0%"></div>
+              </div>
+              <span class="contract-pct" id="contract-pct">0/0</span>
+            </div>
+          </div>
+
+          <!-- Upgrade Cards List -->
+          <div class="upgrade-list" id="upgrade-list"></div>
+
+          <!-- Next-Gen Program (Prestige) Footer -->
+          <div class="prestige-bar" id="prestige-bar">
+            <div class="prestige-info">
+              <div class="prestige-title">NEXT-GEN R&amp;D</div>
+              <div class="prestige-sub" id="prestige-sub">REACH 25.00 KM FOR PATENTS</div>
+            </div>
+            <div class="prestige-actions">
+              <button class="btn-tech" id="btn-tech-tree" title="Spend Patents on permanent R&amp;D Tech">TECH</button>
+              <button class="btn-prestige" id="btn-prestige" disabled>LOCKED</button>
+            </div>
+          </div>
+        </aside>
+      </main>
+    </div>
+
+    <!-- Milestones Modal -->
+    <div class="modal-backdrop hidden" id="modal-milestones">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <img src="assets/pixel/icon_trophy.jpg" class="modal-ico px-clip-trophy" alt="" />
+            <h2>RANGE MILESTONES</h2>
+          </div>
+          <button class="btn-close" data-close="modal-milestones">X</button>
+        </div>
+        <div class="modal-body" id="milestones-list"></div>
+      </div>
+    </div>
+
+    <!-- R&D Patent Tech Tree Modal -->
+    <div class="modal-backdrop hidden" id="modal-techtree">
+      <div class="modal-card modal-lg">
+        <div class="modal-header">
+          <div class="modal-title-wrap">
+            <h2>R&amp;D PATENT TECH TREE</h2>
+          </div>
+          <button class="btn-close" data-close="modal-techtree">X</button>
+        </div>
+        <div class="tech-banner" id="tech-banner">
+          <span>AVAILABLE PATENTS: <strong id="tech-patents-avail">0</strong></span>
+          <span class="tech-passive" id="tech-passive-info">PASSIVE: +0% PAY</span>
+        </div>
+        <div class="modal-body tech-grid" id="tech-list"></div>
+      </div>
+    </div>
+
+    <!-- Settings / Save Modal -->
+    <div class="modal-backdrop hidden" id="modal-settings">
+      <div class="modal-card modal-sm">
+        <div class="modal-header">
+          <h2>COMMAND OPTIONS</h2>
+          <button class="btn-close" data-close="modal-settings">X</button>
+        </div>
+        <div class="modal-body settings-body">
+          <div class="settings-stats" id="settings-stats"></div>
+          <div class="settings-actions">
+            <button class="btn-secondary" id="btn-save-now">SAVE NOW</button>
+            <button class="btn-danger" id="btn-reset-save">HARD RESET</button>
+          </div>
+          <p class="settings-note">
+            AUTO-SAVES LOCALLY AFTER EVERY STRIKE &amp; UPGRADE. KEYS: [SPACE] FIRE · [1/2/3] TABS.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scripts loaded in dependency order (cache-busted for local HTTP dev servers) -->
+    <script src="js/config.js?v=7"></script>
+    <script src="js/state.js?v=7"></script>
+    <script src="js/targets.js?v=7"></script>
+    <script src="js/physics.js?v=7"></script>
+    <script src="js/audio.js?v=7"></script>
+    <script src="js/renderer.js?v=7"></script>
+    <script src="js/ui.js?v=7"></script>
+    <script src="js/main.js?v=7"></script>
+  </body>
+</html>

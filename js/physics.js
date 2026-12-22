@@ -1,0 +1,722 @@
+(function (root) {
+  'use strict';
+
+  const SSM = (root.SSM = root.SSM || {});
+
+  class BallisticSimulation {
+    constructor(rangeTargets, callbacks = {}) {
+      this.rangeTargets = rangeTargets;
+      this.callbacks = callbacks;
+
+      this.phase = 'ready'; // 'ready' | 'flying' | 'impact_hold' | 'reloading'
+      this.phaseTimer = 0;
+      this.reloadDuration = 1.5;
+
+      this.missiles = [];
+      this.submunitions = [];
+      this.boosters = [];
+      this.fireZones = []; // Incendiary napalm ground pools
+      this.pendingSalvo = [];
+      this.salvoTimer = 0;
+
+      this.runStats = null;
+      this.activeStats = null;
+      this.leadMissile = null;
+      this.lastImpactX = 0;
+      this.lastTrail = [];
+    }
+
+    canLaunch() {
+      return this.phase === 'ready';
+    }
+
+    launch(state, stats, launchOptions = {}) {
+      if (!this.canLaunch()) return false;
+
+      this.rangeTargets.resetTargetsForLaunch(state);
+      this.missiles = [];
+      this.submunitions = [];
+      this.boosters = [];
+      this.fireZones = [];
+      this.pendingSalvo = [];
+      this.salvoTimer = 0;
+      this.lastTrail = [];
+
+      // Apply manual throttle or exact Boss Lock fire-control solution
+      let effectiveStats = stats;
+      let angleDeg = Math.max(
+        SSM.CONSTANTS.MIN_ANGLE,
+        Math.min(SSM.CONSTANTS.MAX_ANGLE, state.launchAngle)
+      );
+      this.lockedBossTargetX = null;
+
+      if (launchOptions.bossSolution) {
+        effectiveStats = SSM.applyPropulsionPower(stats, launchOptions.bossSolution.powerFactor);
+        angleDeg = launchOptions.bossSolution.angleDeg;
+        this.lockedBossTargetX = launchOptions.bossSolution.targetX;
+      } else if (typeof state.throttle === 'number' && state.throttle < 100) {
+        // Quadratic slider mapping gives fine control at shorter ranges while keeping 100% = full power
+        const norm = Math.max(0.1, Math.min(1, state.throttle / 100));
+        const powerFactor = Math.pow(norm, 1.85);
+        effectiveStats = SSM.applyPropulsionPower(stats, powerFactor);
+      }
+
+      this.activeStats = effectiveStats;
+
+      this.runStats = {
+        maxDistance: 0,
+        maxAltitude: 0,
+        maxSpeed: 0,
+        totalDamage: 0,
+        bossDamage: 0,
+        targetsDestroyed: 0,
+        bossesDefeated: 0,
+        targetBounty: 0,
+        impacts: 0,
+        expectedMissiles: effectiveStats.salvoCount,
+        ammoId: effectiveStats.ammoDef ? effectiveStats.ammoDef.id : 'he',
+        impactPositions: [],
+      };
+
+      for (let i = 0; i < effectiveStats.salvoCount; i++) {
+        // Tighter spread when locked onto a Boss Fortress so the entire salvo hammers the target!
+        const spreadFactor = this.lockedBossTargetX !== null ? 0.35 : 1.45;
+        const spreadDeg =
+          effectiveStats.salvoCount > 1 ? (i - (effectiveStats.salvoCount - 1) / 2) * spreadFactor : 0;
+        this.pendingSalvo.push({
+          delay: i * 0.16,
+          angleRad: ((angleDeg + spreadDeg) * Math.PI) / 180,
+          index: i,
+        });
+      }
+
+      this.phase = 'flying';
+      this.phaseTimer = 0;
+      this.flightElapsedReal = 0;
+      this._spawnDueSalvo(0);
+      return true;
+    }
+
+    _spawnDueSalvo(dt) {
+      this.salvoTimer += dt;
+      while (this.pendingSalvo.length > 0 && this.pendingSalvo[0].delay <= this.salvoTimer) {
+        const item = this.pendingSalvo.shift();
+        const s = this.activeStats;
+        const speed = s.launchSpeed;
+        const vx = Math.cos(item.angleRad) * speed;
+        const vy = Math.sin(item.angleRad) * speed;
+
+        const missile = {
+          id: item.index + 1,
+          x: 0,
+          y: 3.5,
+          vx,
+          vy,
+          angle: item.angleRad,
+          mass: SSM.CONSTANTS.BASE_MISSILE_MASS,
+          currentStage: 1,
+          totalStages: s.stages,
+          stageBurnRemaining: s.burnTimePerStage,
+          stageIgnitionDelay: 0,
+          burning: true,
+          clusterDeployed: false,
+          alive: true,
+          maxAltitude: 3.5,
+          maxSpeed: speed,
+          trail: [{ x: 0, y: 3.5, burning: true }],
+          trailAccum: 0,
+        };
+
+        this.missiles.push(missile);
+        if (!this.leadMissile || !this.leadMissile.alive) {
+          this.leadMissile = missile;
+        }
+        if (this.callbacks.onMissileFired) {
+          this.callbacks.onMissileFired(missile, s);
+        }
+      }
+    }
+
+    getDynamicTimeWarp() {
+      if (this.phase !== 'flying') return 1;
+      const g = SSM.CONSTANTS.GRAVITY;
+      let highestY = 0;
+      let maxEstRemSim = 0;
+      let aliveMissiles = 0;
+      let allNearGround = true;
+      let anyStage1Liftoff = false;
+
+      for (const m of this.missiles) {
+        if (!m.alive) continue;
+        aliveMissiles++;
+        if (m.y > highestY) highestY = m.y;
+
+        if (m.y >= 160 || m.vy > 25) allNearGround = false;
+        if (m.burning && m.currentStage === 1 && m.y < 120 && m.vy > 0) {
+          anyStage1Liftoff = true;
+        }
+
+        // Estimate true remaining simulation seconds (accounting for both ballistic arc AND terminal-velocity air drag!)
+        let estRem;
+        if (m.vy > 0) {
+          const tApex = m.vy / g;
+          const apexY = m.y + (m.vy * m.vy) / (2 * g);
+          estRem = tApex + Math.sqrt((2 * Math.max(10, apexY)) / g);
+        } else {
+          const freeFall = Math.sqrt((2 * Math.max(10, m.y)) / g);
+          const dragDrift = m.y / Math.max(22, -m.vy);
+          estRem = Math.max(freeFall, dragDrift);
+        }
+        if (estRem > maxEstRemSim) maxEstRemSim = estRem;
+      }
+
+      const hasAliveSubs = this.submunitions.some((sub) => sub.alive);
+      if (aliveMissiles === 0 && hasAliveSubs) return 1.25;
+      if (anyStage1Liftoff && highestY < 180) return 1.45;
+      if (allNearGround && highestY < 160) return 1.35;
+
+      // Keep total real-time flight crisp (~5-9s) regardless of altitude, steep angle, or multi-salvo spread
+      const elapsedBoost = 1 + Math.max(0, (this.flightElapsedReal || 0) - 4.5) * 0.55;
+      const targetRealSec = 4.2;
+      const desiredWarp = Math.max(1.6, (maxEstRemSim / targetRealSec) * elapsedBoost);
+      return Math.min(12000, desiredWarp);
+    }
+
+    step(dt, userSpeedMult = 1) {
+      // Decay hit flashes on targets and bosses
+      for (const t of this.rangeTargets.targets) {
+        if (t.hitFlash > 0) t.hitFlash = Math.max(0, t.hitFlash - dt * 4);
+      }
+      for (const b of this.rangeTargets.bosses) {
+        if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt * 4);
+      }
+
+      // Decay visual napalm fire zones
+      for (let i = this.fireZones.length - 1; i >= 0; i--) {
+        this.fireZones[i].life -= dt;
+        if (this.fireZones[i].life <= 0) {
+          this.fireZones.splice(i, 1);
+        }
+      }
+
+      if (this.phase === 'ready') return;
+
+      if (this.phase === 'impact_hold') {
+        this._stepBoosters(dt);
+        this.phaseTimer -= dt * Math.min(2, userSpeedMult);
+        if (this.phaseTimer <= 0) {
+          this.phase = 'reloading';
+          this.reloadDuration = this.activeStats ? this.activeStats.reloadTime : 1.0;
+          this.phaseTimer = this.reloadDuration;
+        }
+        return;
+      }
+
+      if (this.phase === 'reloading') {
+        this._stepBoosters(dt);
+        this.phaseTimer -= dt;
+        if (this.phaseTimer <= 0) {
+          this.phase = 'ready';
+          this.phaseTimer = 0;
+          if (this.callbacks.onReady) {
+            this.callbacks.onReady();
+          }
+        }
+        return;
+      }
+
+      this.flightElapsedReal = (this.flightElapsedReal || 0) + dt;
+      const warp = this.getDynamicTimeWarp();
+      const totalSimDt = dt * warp * userSpeedMult;
+      const maxSubStep = warp > 20 ? Math.min(0.6, warp * 0.01) : 1 / 45;
+      const subSteps = Math.max(1, Math.min(48, Math.ceil(totalSimDt / maxSubStep)));
+      const subDt = totalSimDt / subSteps;
+
+      for (let i = 0; i < subSteps; i++) {
+        if (this.phase !== 'flying') break;
+        this._physicsTick(subDt);
+      }
+    }
+
+    _physicsTick(dt) {
+      const s = this.activeStats;
+      this._spawnDueSalvo(dt);
+      this._stepBoosters(dt);
+
+      let activeCount = 0;
+      let lead = null;
+
+      for (const m of this.missiles) {
+        if (!m.alive) continue;
+        activeCount++;
+        if (!lead || m.x > lead.x) lead = m;
+
+        // Stage management
+        if (m.stageIgnitionDelay > 0) {
+          m.stageIgnitionDelay -= dt;
+          m.burning = false;
+          if (m.stageIgnitionDelay <= 0) {
+            m.burning = true;
+            if (this.callbacks.onStageIgnite) {
+              this.callbacks.onStageIgnite(m, s);
+            }
+          }
+        } else if (m.burning) {
+          m.stageBurnRemaining -= dt;
+          if (m.stageBurnRemaining <= 0) {
+            if (m.currentStage < m.totalStages) {
+              this.boosters.push({
+                x: m.x,
+                y: m.y,
+                vx: m.vx * 0.85 - Math.cos(m.angle) * 18,
+                vy: m.vy * 0.85 - Math.sin(m.angle) * 18,
+                angle: m.angle,
+                angVel: (Math.random() > 0.5 ? 1 : -1) * (2.5 + Math.random() * 3),
+                alive: true,
+              });
+              m.currentStage++;
+              m.stageBurnRemaining = s.burnTimePerStage * 0.68;
+              m.stageIgnitionDelay = 0.2;
+              m.burning = false;
+              m.mass = Math.max(55, m.mass * 0.9);
+              if (this.callbacks.onStageSeparate) {
+                this.callbacks.onStageSeparate(m, s);
+              }
+            } else {
+              m.burning = false;
+            }
+          }
+        }
+
+        const speed = Math.hypot(m.vx, m.vy);
+        const airDensity =
+          SSM.CONSTANTS.BASE_AIR_DENSITY *
+          Math.exp(-Math.max(0, m.y) / SSM.CONSTANTS.SCALE_HEIGHT);
+
+        // Effective wind including high-altitude Jet Stream above 1 km
+        const effWind = (s.windSpeed || 0) + (m.y >= 1000 ? s.highWindBonus || 0 : 0);
+        const relVx = m.vx - effWind;
+        const relVy = m.vy;
+        const relSpeed = Math.hypot(relVx, relVy);
+
+        let ax = 0;
+        let ay = -SSM.CONSTANTS.GRAVITY;
+
+        // Aerodynamic drag against relative wind velocity
+        if (relSpeed > 0.1) {
+          const dragMag = (s.dragCoeff * airDensity * relSpeed * relSpeed) / m.mass;
+          const clampedDrag = Math.min(dragMag, relSpeed * 12);
+          ax -= (relVx / relSpeed) * clampedDrag;
+          ay -= (relVy / relSpeed) * clampedDrag;
+        }
+
+        // Direct wind drift contribution in atmosphere
+        if (effWind !== 0 && airDensity > 0.02) {
+          ax += effWind * airDensity * 0.18;
+        }
+
+        // Rocket thrust along flight heading
+        if (m.burning) {
+          const stageBoost = 1 + (m.currentStage - 1) * 0.08;
+          const accel = (s.thrustForce * stageBoost) / m.mass;
+          const thrustAngle = speed > 5 ? Math.atan2(m.vy, m.vx) : m.angle;
+          ax += Math.cos(thrustAngle) * accel;
+          ay += Math.sin(thrustAngle) * accel;
+        }
+
+        // Terminal guidance homing: Boss Lock precision guidance OR Guidance Fins upgrade
+        if (this.lockedBossTargetX !== null && m.vy < 0 && m.y < Math.max(450, this.lockedBossTargetX * 0.35)) {
+          const timeToGround = m.y / Math.max(15, -m.vy);
+          const predictedImpactX = m.x + m.vx * timeToGround;
+          const errX = this.lockedBossTargetX - predictedImpactX;
+          const steerAx = Math.max(-180, Math.min(180, errX * 1.8));
+          ax += steerAx;
+        } else if (s.guidanceRange > 0 && m.vy < 0 && m.y < Math.max(350, s.guidanceRange * 2.2)) {
+          const timeToGround = m.y / Math.max(15, -m.vy);
+          const predictedImpactX = m.x + m.vx * timeToGround;
+          const target = this.rangeTargets.findNearestIntact(predictedImpactX, s.guidanceRange);
+          if (target) {
+            const errX = target.x - predictedImpactX;
+            const steerAx = Math.max(-120, Math.min(120, errX * s.guidanceStrength * 0.45));
+            ax += steerAx;
+          }
+        }
+
+        m.vx += ax * dt;
+        m.vy += ay * dt;
+        m.x = Math.max(0, m.x + m.vx * dt);
+        m.y += m.vy * dt;
+
+        if (m.vx !== 0 || m.vy !== 0) {
+          m.angle = Math.atan2(m.vy, m.vx);
+        }
+
+        const newSpeed = Math.hypot(m.vx, m.vy);
+        if (m.y > m.maxAltitude) m.maxAltitude = m.y;
+        if (newSpeed > m.maxSpeed) m.maxSpeed = newSpeed;
+        if (m.y > this.runStats.maxAltitude) this.runStats.maxAltitude = m.y;
+        if (newSpeed > this.runStats.maxSpeed) this.runStats.maxSpeed = newSpeed;
+
+        this.rangeTargets.ensureGeneratedTo(m.x + Math.max(1500, Math.abs(m.vx) * 8));
+
+        m.trailAccum += dt;
+        if (m.trailAccum >= 0.045) {
+          m.trailAccum = 0;
+          m.trail.push({ x: m.x, y: Math.max(0, m.y), burning: m.burning });
+          if (m.trail.length > 420) m.trail.shift();
+        }
+
+        // Deploy cluster submunitions on descent
+        if (
+          s.clusterCount > 0 &&
+          !m.clusterDeployed &&
+          m.vy < -15 &&
+          m.y <= Math.max(95, Math.min(450, s.blastRadius * 2.2))
+        ) {
+          m.clusterDeployed = true;
+          this._deployCluster(m, s);
+        }
+
+        // Ground impact detection
+        if (m.y <= 0) {
+          m.y = 0;
+          m.alive = false;
+          this._handleImpact(m.x, newSpeed, s, 1.0, false, m.maxAltitude);
+          if (m.x > this.runStats.maxDistance) {
+            this.runStats.maxDistance = m.x;
+          }
+          this.lastImpactX = m.x;
+          this.lastTrail = m.trail.slice();
+        }
+      }
+
+      // Update cluster submunitions (remove dead ones cleanly)
+      for (let i = this.submunitions.length - 1; i >= 0; i--) {
+        const sub = this.submunitions[i];
+        if (!sub.alive) {
+          this.submunitions.splice(i, 1);
+          continue;
+        }
+        activeCount++;
+        sub.vy -= SSM.CONSTANTS.GRAVITY * dt;
+        sub.x = Math.max(0, sub.x + sub.vx * dt);
+        sub.y += sub.vy * dt;
+        sub.angle = Math.atan2(sub.vy, sub.vx);
+
+        if (sub.y <= 0) {
+          sub.y = 0;
+          sub.alive = false;
+          const spd = Math.hypot(sub.vx, sub.vy);
+          this._handleImpact(sub.x, spd, s, 0.36, true, sub.peakAltitude || 0);
+          if (sub.x > this.runStats.maxDistance) {
+            this.runStats.maxDistance = sub.x;
+          }
+          this.submunitions.splice(i, 1);
+        }
+      }
+
+      if (lead) {
+        this.leadMissile = lead;
+      }
+
+      if (activeCount === 0 && this.pendingSalvo.length === 0) {
+        this.phase = 'impact_hold';
+        const wasNuke = this.runStats && this.runStats.ammoId === 'nuke';
+        this.phaseTimer = wasNuke ? 2.4 : this.fireZones.length > 0 ? 1.5 : 1.15;
+        if (this.callbacks.onSalvoComplete) {
+          this.callbacks.onSalvoComplete(this.runStats);
+        }
+      }
+    }
+
+    _deployCluster(missile, stats) {
+      const count = stats.clusterCount;
+      for (let i = 0; i < count; i++) {
+        const frac = count > 1 ? (i / (count - 1)) * 2 - 1 : 0;
+        const spreadVx = frac * Math.max(35, stats.blastRadius * 0.65);
+        this.submunitions.push({
+          x: missile.x,
+          y: missile.y,
+          vx: missile.vx * 0.92 + spreadVx,
+          vy: missile.vy * 0.85 - Math.abs(frac) * 10,
+          angle: missile.angle,
+          peakAltitude: missile.maxAltitude,
+          alive: true,
+        });
+      }
+      if (this.callbacks.onClusterDeploy) {
+        this.callbacks.onClusterDeploy(missile, count);
+      }
+    }
+
+    _stepBoosters(dt) {
+      for (const b of this.boosters) {
+        if (!b.alive) continue;
+        b.vy -= SSM.CONSTANTS.GRAVITY * dt;
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        b.angle += b.angVel * dt;
+        if (b.y <= 0) {
+          b.y = 0;
+          b.alive = false;
+        }
+      }
+    }
+
+    _handleImpact(impactX, impactSpeed, stats, scaleFactor, isSubmunition, peakAltitude = 0) {
+      const ammo = stats.ammoDef || SSM.AMMO_TYPES[0];
+      const radius = stats.blastRadius * (isSubmunition ? 0.55 : 1.0);
+      const speedRatio = Math.min(25, impactSpeed / 80);
+      const kineticMult = 1 + stats.kineticBonusFactor * Math.pow(speedRatio, 0.85);
+      const orbitalDmgMult = peakAltitude >= 10000 ? 1 + (stats.orbitalDmgBonus || 0) : 1.0;
+      const peakDamage = stats.warheadDamage * kineticMult * orbitalDmgMult * scaleFactor;
+
+      // Ground crater/seismic damage
+      let dealtDamage = Math.round(peakDamage * 0.65);
+      let destroyedHere = 0;
+      let bountyHere = 0;
+      let bossDmgHere = 0;
+      const hitTargets = [];
+
+      // Incendiary Napalm adds roaring fire pool & extra burn damage!
+      const burnBonusMult = ammo.burnTicks > 0 ? 1 + ammo.burnTicks * 0.14 : 1.0;
+      if (ammo.burnTicks > 0 && !isSubmunition) {
+        this.fireZones.push({
+          x: impactX,
+          radius: radius * 0.85,
+          life: ammo.id === 'nuke' ? 3.8 : 2.6,
+          maxLife: ammo.id === 'nuke' ? 3.8 : 2.6,
+          radioactive: ammo.id === 'nuke',
+        });
+      }
+
+      const nearby = this.rangeTargets.queryRange(impactX - radius, impactX + radius);
+      for (const t of nearby) {
+        const dist = Math.abs(t.x - impactX);
+        if (dist > radius + t.width * 0.5) continue;
+
+        const norm = Math.max(0, Math.min(1, dist / Math.max(1, radius + t.width * 0.5)));
+        const falloff = 1 - 0.72 * norm * norm;
+
+        // Ammo armor/shield interactions
+        let typeMult = t.volatile ? 1.4 : 1.0;
+        if (t.armored || t.isBoss) {
+          typeMult *= ammo.armorMult || 1.0;
+        }
+        if (t.type === 'radar' && ammo.id === 'emp') {
+          typeMult *= 1.8;
+        }
+
+        // Boss shield mitigation (shredded by Bunker Buster or EMP!)
+        let shieldMitigation = 1.0;
+        let shieldBroken = false;
+        if (t.isBoss && t.shieldActive) {
+          if (ammo.shredsShield) {
+            t.shieldActive = false;
+            shieldBroken = true;
+          } else {
+            shieldMitigation = 1 - (t.shield || 0.35);
+          }
+        }
+
+        const dmg = Math.round(peakDamage * falloff * typeMult * burnBonusMult * shieldMitigation);
+
+        if (!t.destroyed) {
+          t.hp -= dmg;
+          t.hitFlash = 1.0;
+          dealtDamage += dmg;
+          if (t.isBoss) bossDmgHere += dmg;
+
+          let wasDestroyed = false;
+          if (t.hp <= 0) {
+            t.hp = 0;
+            t.destroyed = true;
+            wasDestroyed = true;
+            destroyedHere++;
+            bountyHere += t.bounty;
+            if (t.volatile) {
+              dealtDamage += Math.round(t.maxHp * 0.85);
+            }
+            if (t.isBoss) {
+              this.runStats.bossesDefeated++;
+              if (this.callbacks.onBossDefeated) {
+                this.callbacks.onBossDefeated(t);
+              }
+            }
+          }
+
+          hitTargets.push({
+            target: t,
+            damage: dmg,
+            destroyed: wasDestroyed,
+            shieldBroken,
+          });
+        } else {
+          dealtDamage += Math.round(dmg * 0.15);
+        }
+      }
+
+      this.rangeTargets.addCrater(impactX, radius * 0.45);
+
+      this.runStats.totalDamage += dealtDamage;
+      this.runStats.bossDamage += bossDmgHere;
+      this.runStats.targetsDestroyed += destroyedHere;
+      this.runStats.targetBounty += bountyHere;
+      this.runStats.impacts++;
+      this.runStats.impactPositions.push(impactX);
+
+      if (this.callbacks.onImpact) {
+        this.callbacks.onImpact({
+          x: impactX,
+          radius,
+          damage: dealtDamage,
+          peakDamage,
+          destroyedCount: destroyedHere,
+          bounty: bountyHere,
+          hitTargets,
+          isSubmunition,
+          ammoId: ammo.id,
+          ammoColor: ammo.color,
+          warheadTier: stats.warheadTier,
+        });
+      }
+    }
+
+    static simulateTrajectoryPreview(angleDeg, stats, maxPoints = 90) {
+      const rad = (angleDeg * Math.PI) / 180;
+      let x = 0;
+      let y = 3.5;
+      let vx = Math.cos(rad) * stats.launchSpeed;
+      let vy = Math.sin(rad) * stats.launchSpeed;
+      let mass = SSM.CONSTANTS.BASE_MISSILE_MASS;
+      let stage = 1;
+      let burnLeft = stats.burnTimePerStage;
+      let delay = 0;
+      let burning = true;
+
+      const pts = [{ x, y }];
+      let stepCount = 0;
+
+      while (y > 0 && stepCount < 20000) {
+        stepCount++;
+        const dt = !burning && delay <= 0 && y > 3000 ? 0.35 : 0.05;
+        if (delay > 0) {
+          delay -= dt;
+          burning = false;
+          if (delay <= 0) burning = true;
+        } else if (burning) {
+          burnLeft -= dt;
+          if (burnLeft <= 0) {
+            if (stage < stats.stages) {
+              stage++;
+              burnLeft = stats.burnTimePerStage * 0.68;
+              delay = 0.2;
+              burning = false;
+              mass = Math.max(55, mass * 0.9);
+            } else {
+              burning = false;
+            }
+          }
+        }
+
+        const speed = Math.hypot(vx, vy);
+        const airDensity =
+          SSM.CONSTANTS.BASE_AIR_DENSITY *
+          Math.exp(-Math.max(0, y) / SSM.CONSTANTS.SCALE_HEIGHT);
+
+        const effWind = (stats.windSpeed || 0) + (y >= 1000 ? stats.highWindBonus || 0 : 0);
+        const relVx = vx - effWind;
+        const relVy = vy;
+        const relSpeed = Math.hypot(relVx, relVy);
+
+        let ax = 0;
+        let ay = -SSM.CONSTANTS.GRAVITY;
+
+        if (relSpeed > 0.1) {
+          const dragMag = (stats.dragCoeff * airDensity * relSpeed * relSpeed) / mass;
+          const clampedDrag = Math.min(dragMag, relSpeed * 12);
+          ax -= (relVx / relSpeed) * clampedDrag;
+          ay -= (relVy / relSpeed) * clampedDrag;
+        }
+
+        if (effWind !== 0 && airDensity > 0.02) {
+          ax += effWind * airDensity * 0.18;
+        }
+
+        if (burning) {
+          const stageBoost = 1 + (stage - 1) * 0.08;
+          const accel = (stats.thrustForce * stageBoost) / mass;
+          const theta = speed > 5 ? Math.atan2(vy, vx) : rad;
+          ax += Math.cos(theta) * accel;
+          ay += Math.sin(theta) * accel;
+        }
+
+        vx += ax * dt;
+        vy += ay * dt;
+        x = Math.max(0, x + vx * dt);
+        y += vy * dt;
+
+        if (stepCount % 3 === 0) {
+          pts.push({ x, y: Math.max(0, y) });
+        }
+      }
+
+      pts.push({ x, y: 0 });
+
+      if (pts.length > maxPoints) {
+        const sampled = [];
+        for (let i = 0; i < maxPoints; i++) {
+          const idx = Math.floor((i / (maxPoints - 1)) * (pts.length - 1));
+          sampled.push(pts[idx]);
+        }
+        return { points: sampled, estimatedDistance: x };
+      }
+      return { points: pts, estimatedDistance: x };
+    }
+
+    /**
+     * Computes an exact propulsion powerFactor & elevation angle so the missile
+     * lands dead-center on targetX (even if full power overshoots by 100x!).
+     * Returns null if targetX is beyond full-power range.
+     */
+    static solveFiringSolution(targetX, stats) {
+      const fullArc = BallisticSimulation.simulateTrajectoryPreview(45, stats, 40);
+      if (fullArc.estimatedDistance < targetX * 0.96) {
+        return null; // Boss is still out of range at full power
+      }
+
+      // Use a steep diving attack angle (52°) for shorter throttled precision strikes
+      const angleDeg = fullArc.estimatedDistance > targetX * 1.35 ? 52 : 45;
+      let lo = 0.005;
+      let hi = 1.0;
+
+      for (let iter = 0; iter < 16; iter++) {
+        const mid = (lo + hi) * 0.5;
+        const pStats = SSM.applyPropulsionPower(stats, mid);
+        const simRes = BallisticSimulation.simulateTrajectoryPreview(angleDeg, pStats, 20);
+        if (simRes.estimatedDistance < targetX) {
+          lo = mid;
+        } else {
+          hi = mid;
+        }
+      }
+
+      const bestPower = (lo + hi) * 0.5;
+      const finalStats = SSM.applyPropulsionPower(stats, bestPower);
+      const preview = BallisticSimulation.simulateTrajectoryPreview(angleDeg, finalStats, 90);
+      return {
+        targetX,
+        angleDeg,
+        powerFactor: bestPower,
+        throttlePct: Math.max(1, Math.round(Math.pow(bestPower, 1 / 1.85) * 100)),
+        preview,
+      };
+    }
+  }
+
+  SSM.BallisticSimulation = BallisticSimulation;
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = SSM;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
