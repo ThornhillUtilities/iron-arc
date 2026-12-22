@@ -329,13 +329,13 @@
         this.el.btnBossLock.classList.toggle('locked', isLockedOnFocused);
         if (isLockedOnFocused) {
           this.el.btnBossLock.disabled = false;
-          this.el.btnBossLock.textContent = 'LOCKED ON (CLICK TO UNLOCK)';
+          this.el.btnBossLock.textContent = 'LOCKED (X)';
         } else if (canReachFocused) {
           this.el.btnBossLock.disabled = false;
-          this.el.btnBossLock.textContent = 'LOCK ON BOSS';
+          this.el.btnBossLock.textContent = 'LOCK BOSS';
         } else {
           this.el.btnBossLock.disabled = true;
-          this.el.btnBossLock.textContent = `OUT OF RANGE (NEED ${SSM.formatDistance(focusedBoss.x).toUpperCase()})`;
+          this.el.btnBossLock.textContent = `NEED ${SSM.formatDistance(focusedBoss.x).toUpperCase()}`;
         }
       } else {
         this.el.bossRadar.classList.add('hidden');

@@ -12,7 +12,7 @@
       href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=Silkscreen:wght@400;700&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="styles.css?v=10" />
+    <link rel="stylesheet" href="styles.css?v=11" />
   </head>
   <body>
     <div class="app-shell">
@@ -61,8 +61,52 @@
 
       <!-- Main Workspace -->
       <main class="main-layout">
-        <!-- Left: Proving Grounds Viewport + Launch Deck -->
+        <!-- Left: Tactical Status Bar + Proving Grounds Viewport + Launch Deck -->
         <section class="viewport-column">
+          <!-- Dedicated Tactical Strip ABOVE the Canvas (keeps the sky completely unobstructed!) -->
+          <div class="tactical-strip" id="tactical-strip">
+            <!-- Interactive Boss Fortress Radar & Target Lock -->
+            <div class="boss-radar hidden" id="boss-radar">
+              <div class="boss-radar-main">
+                <div class="boss-radar-top">
+                  <button class="btn-boss-nav" id="btn-boss-prev" title="Previous Boss">&lt;</button>
+                  <span class="boss-radar-name" id="boss-radar-name">IRON BASTION</span>
+                  <button class="btn-boss-nav" id="btn-boss-next" title="Next Boss">&gt;</button>
+                </div>
+                <div class="boss-radar-mid">
+                  <span class="boss-radar-dist" id="boss-radar-dist">1.00 KM</span>
+                  <div class="boss-radar-bar">
+                    <div class="boss-radar-fill" id="boss-radar-fill" style="width: 100%"></div>
+                  </div>
+                  <span class="boss-radar-hp" id="boss-radar-hp">1800/1800</span>
+                </div>
+              </div>
+              <button class="btn-boss-lock" id="btn-boss-lock">LOCK ON</button>
+            </div>
+
+            <!-- Last Strike Payout Summary Strip -->
+            <div class="strike-card hidden" id="strike-card">
+              <div class="strike-header">
+                <span class="strike-title">LAST STRIKE</span>
+                <span class="strike-total" id="strike-total">+$0</span>
+              </div>
+              <div class="strike-rows">
+                <div class="strike-row">
+                  <span>RNG <strong id="strike-dist">0 m</strong> (<span id="strike-mult">1.0x</span>)</span>
+                  <span class="strike-amt" id="strike-dist-pay">+$0</span>
+                </div>
+                <div class="strike-row">
+                  <span>DMG <strong id="strike-dmg">0</strong></span>
+                  <span class="strike-amt" id="strike-dmg-pay">+$0</span>
+                </div>
+                <div class="strike-row" id="strike-targets-row">
+                  <span>KILLS <strong id="strike-targets">0</strong></span>
+                  <span class="strike-amt" id="strike-target-pay">+$0</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="canvas-wrapper">
             <canvas id="game-canvas"></canvas>
 
@@ -93,45 +137,6 @@
               <div class="tele-weather" id="tele-weather" title="Current weather conditions">
                 <span class="tele-lbl" id="weather-name">CLEAR</span>
                 <span class="tele-val" id="weather-wind">0 M/S</span>
-              </div>
-            </div>
-
-            <!-- Interactive Boss Fortress Radar & Target Lock -->
-            <div class="boss-radar hidden" id="boss-radar">
-              <div class="boss-radar-top">
-                <button class="btn-boss-nav" id="btn-boss-prev" title="Previous Boss">&lt;</button>
-                <span class="boss-radar-name" id="boss-radar-name">BOSS: IRON BASTION</span>
-                <button class="btn-boss-nav" id="btn-boss-next" title="Next Boss">&gt;</button>
-              </div>
-              <div class="boss-radar-mid">
-                <span class="boss-radar-dist" id="boss-radar-dist">1.00 KM</span>
-                <span class="boss-radar-hp" id="boss-radar-hp">1800/1800</span>
-              </div>
-              <div class="boss-radar-bar">
-                <div class="boss-radar-fill" id="boss-radar-fill" style="width: 100%"></div>
-              </div>
-              <button class="btn-boss-lock" id="btn-boss-lock">LOCK ON TARGET</button>
-            </div>
-
-            <!-- Last Strike Payout Summary Card -->
-            <div class="strike-card hidden" id="strike-card">
-              <div class="strike-header">
-                <span class="strike-title">STRIKE REPORT</span>
-                <span class="strike-total" id="strike-total">+$0</span>
-              </div>
-              <div class="strike-rows">
-                <div class="strike-row">
-                  <span>RNG <strong id="strike-dist">0 m</strong> (<span id="strike-mult">1.0x</span>)</span>
-                  <span class="strike-amt" id="strike-dist-pay">+$0</span>
-                </div>
-                <div class="strike-row">
-                  <span>DMG <strong id="strike-dmg">0</strong></span>
-                  <span class="strike-amt" id="strike-dmg-pay">+$0</span>
-                </div>
-                <div class="strike-row" id="strike-targets-row">
-                  <span>KILLS <strong id="strike-targets">0</strong></span>
-                  <span class="strike-amt" id="strike-target-pay">+$0</span>
-                </div>
               </div>
             </div>
 
@@ -301,13 +306,13 @@
     </div>
 
     <!-- Scripts loaded in dependency order (cache-busted for local HTTP dev servers) -->
-    <script src="js/config.js?v=10"></script>
-    <script src="js/state.js?v=10"></script>
-    <script src="js/targets.js?v=10"></script>
-    <script src="js/physics.js?v=10"></script>
-    <script src="js/audio.js?v=10"></script>
-    <script src="js/renderer.js?v=10"></script>
-    <script src="js/ui.js?v=10"></script>
-    <script src="js/main.js?v=10"></script>
+    <script src="js/config.js?v=11"></script>
+    <script src="js/state.js?v=11"></script>
+    <script src="js/targets.js?v=11"></script>
+    <script src="js/physics.js?v=11"></script>
+    <script src="js/audio.js?v=11"></script>
+    <script src="js/renderer.js?v=11"></script>
+    <script src="js/ui.js?v=11"></script>
+    <script src="js/main.js?v=11"></script>
   </body>
 </html>
