@@ -27,6 +27,12 @@
 * {
   box-sizing: border-box;
   image-rendering: pixelated;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input[type='range'] {
+  touch-action: manipulation;
 }
 
 html,
@@ -1582,34 +1588,273 @@ img {
   color: var(--text-muted);
 }
 
-/* Responsive stacking for narrower viewports */
+/* ================= RESPONSIVE / MOBILE LAYOUT ================= */
 @media (max-width: 960px) {
+  html,
   body {
     overflow: auto;
+    height: auto;
+    -webkit-overflow-scrolling: touch;
   }
   .app-shell {
     height: auto;
-    min-height: 100vh;
+    min-height: 100dvh;
+    width: 100%;
+    padding-bottom: env(safe-area-inset-bottom, 12px);
   }
   .main-layout {
     flex-direction: column;
+    overflow: visible;
   }
   .canvas-wrapper {
-    height: 54vh;
-    min-height: 320px;
+    height: 46dvh;
+    min-height: 280px;
+    max-height: 440px;
   }
   .upgrade-panel {
     width: 100%;
     border-left: none;
     border-top: 3px solid var(--border-dark);
+    box-shadow: none;
+  }
+  .upgrade-list {
+    overflow-y: visible;
+    max-height: none;
   }
   .top-bar {
     flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .resource-strip {
+    order: 3;
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 6px;
+  }
+  .stat-pill,
+  .stat-money {
+    min-width: 0;
+    padding: 4px 8px;
   }
   .launch-deck {
     flex-wrap: wrap;
+    padding: 10px;
+    gap: 10px;
   }
   .btn-fire {
+    flex: 1 1 200px;
+    min-width: 0;
+    height: 50px;
+  }
+  .angle-control {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .ammo-deck {
+    flex: 1 1 100%;
+  }
+  .ammo-control {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  .auto-control {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
     width: 100%;
+  }
+}
+
+/* Portrait phone ergonomics (<= 600px) */
+@media (max-width: 600px) {
+  .brand-emblem {
+    width: 34px;
+    height: 34px;
+  }
+  .brand-title {
+    font-size: 12px;
+    margin-bottom: 1px;
+  }
+  .brand-sub {
+    display: none;
+  }
+  .header-actions {
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .btn-icon {
+    padding: 6px 7px;
+    font-size: 9px;
+  }
+  .btn-icon-img {
+    padding: 3px 6px 3px 4px;
+  }
+  .px-btn-ico {
+    width: 18px;
+    height: 18px;
+  }
+  .stat-label {
+    font-size: 8px;
+  }
+  .stat-value {
+    font-size: 11px;
+  }
+
+  /* Compact non-overlapping mobile canvas HUD */
+  .canvas-wrapper {
+    height: 43dvh;
+    min-height: 255px;
+    max-height: 380px;
+  }
+  .telemetry-hud {
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    padding: 5px 8px;
+    gap: 8px;
+    justify-content: space-between;
+  }
+  .tele-item {
+    min-width: 0;
+  }
+  .tele-item:nth-child(4),
+  .tele-fuel-wrap {
+    display: none;
+  }
+  .tele-lbl {
+    font-size: 8px;
+  }
+  .tele-val {
+    font-size: 10px;
+  }
+  .tele-weather {
+    padding-left: 6px;
+    min-width: 0;
+  }
+
+  /* Compact Strike Report pill tucked cleanly top-right below telemetry */
+  .strike-card {
+    top: 48px;
+    right: 6px;
+    width: 162px;
+    padding: 5px 7px;
+  }
+  .strike-header {
+    margin-bottom: 3px;
+    padding-bottom: 3px;
+  }
+  .strike-title {
+    font-size: 8px;
+  }
+  .strike-total {
+    font-size: 10px;
+  }
+  .strike-rows {
+    font-size: 9px;
+    gap: 2px;
+  }
+
+  /* Compact Boss Radar on top-left below telemetry */
+  .boss-radar {
+    top: 48px;
+    left: 6px;
+    width: 178px;
+    padding: 5px 6px;
+    gap: 3px;
+  }
+  .boss-radar-top,
+  .boss-radar-mid {
+    font-size: 8px;
+  }
+  .btn-boss-lock {
+    padding: 5px 6px;
+    font-size: 8px;
+  }
+
+  .toast-container {
+    top: 46px;
+    width: calc(100% - 20px);
+  }
+  .toast {
+    font-size: 10px;
+    padding: 6px 10px;
+  }
+
+  /* Larger finger-friendly controls on Launch Deck */
+  .btn-fire {
+    height: 52px;
+    font-size: 11px;
+  }
+  .fire-hint {
+    display: none;
+  }
+  .angle-control {
+    grid-template-columns: 1fr;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  #angle-slider,
+  #throttle-slider {
+    height: 12px;
+  }
+  #angle-slider::-webkit-slider-thumb,
+  #throttle-slider::-webkit-slider-thumb {
+    width: 24px;
+    height: 26px;
+  }
+  .btn-ammo {
+    padding: 8px 4px;
+    font-size: 9px;
+  }
+  .btn-nuke {
+    padding: 9px 8px;
+    font-size: 10px;
+  }
+  .btn-auto {
+    padding: 8px 12px;
+    font-size: 10px;
+  }
+
+  /* Upgrade cards & modals on narrow phones */
+  .tab-btn {
+    padding: 7px 2px;
+    font-size: 10px;
+  }
+  .tab-ico {
+    width: 28px;
+    height: 28px;
+  }
+  .btn-buy {
+    padding: 9px 11px;
+    font-size: 11px;
+    min-width: 78px;
+  }
+  .btn-buy-max {
+    padding: 9px 8px;
+  }
+  .prestige-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .prestige-actions {
+    width: 100%;
+  }
+  .btn-tech,
+  .btn-prestige {
+    flex: 1;
+    padding: 9px 8px;
+    text-align: center;
+  }
+  .tech-grid {
+    grid-template-columns: 1fr;
+  }
+  .settings-stats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .modal-card {
+    max-height: 88dvh;
   }
 }

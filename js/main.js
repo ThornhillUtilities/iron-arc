@@ -471,6 +471,13 @@
     });
 
     window.addEventListener('resize', () => renderer.resize());
+    window.addEventListener('orientationchange', () => {
+      setTimeout(() => renderer.resize(), 150);
+    });
+    if (typeof ResizeObserver !== 'undefined' && canvas.parentElement) {
+      const ro = new ResizeObserver(() => renderer.resize());
+      ro.observe(canvas.parentElement);
+    }
 
     // Initial setup & Offline/Idle Earnings check
     const offline = SSM.calculateOfflineEarnings(state);

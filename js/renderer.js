@@ -114,13 +114,15 @@
     }
 
     getPlayGroundY() {
-      // Reserve bottom 96px: 48px for terrain/distance ticks + 48px for the range minimap strip
-      return Math.max(150, this.height - 96);
+      // Reserve bottom strip cleanly above the range minimap (tighter on compact mobile viewports)
+      const reserve = this.width < 520 ? 78 : 96;
+      return Math.max(130, this.height - reserve);
     }
 
     worldToScreen(wx, wy) {
       const playGroundY = this.getPlayGroundY();
-      const sx = this.width * 0.42 + (wx - this.camX) * this.ppm;
+      const xAnchor = this.width < 520 ? 0.34 : 0.42;
+      const sx = this.width * xAnchor + (wx - this.camX) * this.ppm;
       const sy = playGroundY - (wy - this.camY) * this.ppm;
       return { x: sx, y: sy };
     }
@@ -1580,11 +1582,12 @@
     }
 
     _drawMinimap(ctx, w, h, sim, state, stats, previewArc) {
-      const barH = 38;
-      const barY = h - barH - 8;
-      const barX = 12;
-      const barW = w - 24;
-      if (barW < 180) return;
+      const compact = w < 520;
+      const barH = compact ? 32 : 38;
+      const barY = h - barH - (compact ? 6 : 8);
+      const barX = compact ? 8 : 12;
+      const barW = w - barX * 2;
+      if (barW < 140) return;
 
       const leadX = sim.leadMissile ? sim.leadMissile.x : sim.lastImpactX;
       const maxDist = Math.max(1150, state.bestDistance * 1.18, leadX * 1.15);
